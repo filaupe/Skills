@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$Model='gpt-6-luna',[string]$Effort='low',[ValidateRange(1,8)][int]$Questions=8,[ValidateRange(1,3)][int]$Parallel=3,[switch]$SkipUnindexed)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
