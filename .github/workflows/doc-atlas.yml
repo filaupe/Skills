@@ -1,0 +1,21 @@
+name: DocAtlas checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.10', '3.13']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -B -m unittest discover -s tests -v
+      - run: python -B plugins/doc-atlas/skills/doc-atlas/scripts/validate.py --root examples/doc-atlas/small-project
+      - run: python -B plugins/doc-atlas/skills/doc-atlas/scripts/validate.py --root examples/doc-atlas/large-project
+      - run: python -B benchmarks/retrieval.py --areas 3 --topics 15 --samples 6

@@ -1,0 +1,33 @@
+{
+  "mode": "offline_proxy",
+  "model": null,
+  "effort": null,
+  "documents": 240,
+  "notes": "Characters exposed, not tokens; simulated tool calls; synthetic exact-key queries.",
+  "results": {
+    "native": {
+      "trials": 24,
+      "correct": 24,
+      "median_context_chars": 153.0,
+      "median_files_read": 242.0,
+      "median_simulated_calls": 2.0,
+      "median_elapsed_ms": 25.411
+    },
+    "flat": {
+      "trials": 24,
+      "correct": 24,
+      "median_context_chars": 32853.0,
+      "median_files_read": 3.0,
+      "median_simulated_calls": 2.0,
+      "median_elapsed_ms": 0.4
+    },
+    "adaptive": {
+      "trials": 24,
+      "correct": 24,
+      "median_context_chars": 3610.0,
+      "median_files_read": 4.0,
+      "median_simulated_calls": 3.0,
+      "median_elapsed_ms": 0.383
+    }
+  }
+}

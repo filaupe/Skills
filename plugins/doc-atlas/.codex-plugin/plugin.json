@@ -1,7 +1,7 @@
 {
   "name": "doc-atlas",
-  "version": "0.1.0",
-  "description": "Organiza e migra a documentação de projetos de software para um índice por assunto, com navegação direta e preservação de fatos e autoria.",
+  "version": "0.2.0",
+  "description": "Recupere contexto documental, audite, organize e mantenha a documentação de projetos com índices adaptativos.",
   "license": "Unlicense",
   "keywords": [
     "documentation",
@@ -12,13 +12,13 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "DocAtlas",
-    "shortDescription": "Organize a documentação para agentes de IA",
-    "longDescription": "Padronize e migre a documentação de projetos com um índice único, metadados estáveis, links diretos e preservação de fatos e autoria.",
+    "shortDescription": "Recupere contexto e organize documentação",
+    "longDescription": "Localize informações com contexto mínimo, organize índices adaptativos e mantenha a documentação incrementalmente, preservando fatos e autoria.",
     "category": "Developer Tools",
     "defaultPrompt": [
-      "Organize a documentação deste projeto com DocAtlas.",
-      "Analise a estrutura documental sem alterar arquivos.",
-      "Migre a documentação legada preservando fatos e autoria."
+      "Localize informações documentais com o mínimo de contexto necessário.",
+      "Audite a documentação sem alterar arquivos.",
+      "Organize ou mantenha a documentação preservando fatos e autoria."
     ]
   }
 }

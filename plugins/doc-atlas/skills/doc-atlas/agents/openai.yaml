@@ -1,4 +1,4 @@
 interface:
   display_name: "DocAtlas"
-  short_description: "Organize e migre documentação com índice direto"
-  default_prompt: "Use $doc-atlas para organizar a documentação deste projeto e atualizar estruturas antigas, preservando fatos e autoria."
+  short_description: "Recupere contexto e organize documentação"
+  default_prompt: "Use $doc-atlas para localizar, auditar, organizar ou manter a documentação deste projeto com o mínimo de contexto necessário."

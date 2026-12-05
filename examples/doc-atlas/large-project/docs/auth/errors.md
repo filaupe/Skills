@@ -1,0 +1,31 @@
+# auth errors
+
+## Contract
+
+auth-errors: VALUE-01-03
+
+## Background
+
+This module belongs to auth. Review errors behavior with the relevant service.
+This module belongs to auth. Review errors behavior with the relevant service.
+This module belongs to auth. Review errors behavior with the relevant service.
+This module belongs to auth. Review errors behavior with the relevant service.
+This module belongs to auth. Review errors behavior with the relevant service.
+This module belongs to auth. Review errors behavior with the relevant service.
+This module belongs to auth. Review errors behavior with the relevant service.
+This module belongs to auth. Review errors behavior with the relevant service.
+This module belongs to auth. Review errors behavior with the relevant service.
+This module belongs to auth. Review errors behavior with the relevant service.
+This module belongs to auth. Review errors behavior with the relevant service.
+This module belongs to auth. Review errors behavior with the relevant service.
+
+## Operations
+
+Use approved configuration and verify expected behavior.
+Use approved configuration and verify expected behavior.
+Use approved configuration and verify expected behavior.
+Use approved configuration and verify expected behavior.
+Use approved configuration and verify expected behavior.
+Use approved configuration and verify expected behavior.
+Use approved configuration and verify expected behavior.
+Use approved configuration and verify expected behavior.
