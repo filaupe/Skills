@@ -1,0 +1,44 @@
+{
+    "fixture":  "schema 2 synthetic 240 content files, 13 indexes",
+    "windows_arch":  "x64",
+    "trials":  10,
+    "metric":  "wall time including process startup; warm repeated runs, alternating order",
+    "rust_median_ms":  121.29335,
+    "python_median_ms":  253.61495000000002,
+    "rust_ms":  [
+                    123.61070000000001,
+                    124.409,
+                    120.5886,
+                    113.9355,
+                    118.3211,
+                    123.9393,
+                    121.427,
+                    124.6991,
+                    118.19380000000001,
+                    121.1597
+                ],
+    "python_ms":  [
+                      254.4557,
+                      246.75820000000002,
+                      252.7742,
+                      255.8881,
+                      247.5244,
+                      269.38370000000003,
+                      260.1517,
+                      265.0418,
+                      249.7491,
+                      241.09910000000002
+                  ],
+    "rust_metrics":  {
+                         "documents_in_scope":  253,
+                         "indexes":  13,
+                         "routes":  252,
+                         "markdown_read":  253
+                     },
+    "python_metrics":  {
+                           "documents_in_scope":  253,
+                           "indexes":  13,
+                           "routes":  252,
+                           "markdown_read":  253
+                       }
+}

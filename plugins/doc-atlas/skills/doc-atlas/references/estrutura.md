@@ -5,7 +5,7 @@
 1. Identifique o hub existente e as instruções aplicáveis; inventarie caminhos no escopo uma vez. Se houver schema superior a 2, não altere. Para legado, duplicações, movimentações ou conflitos, consulte também migração.
 2. Identifique os documentos reais, a rota de cada um, o orçamento do índice e os links afetados. Leia integralmente apenas os documentos que serão transformados; para indexar um documento intacto, use título, cabeçalhos e conteúdo suficiente para uma descrição factual.
 3. Adapte o catálogo ao volume e à estrutura existente, sem duplicar entradas. Acrescente a rota no AGENTS/README quando necessário. Preserve bytes de arquivos e seções não afetados.
-4. Compare antes de escrever, valide caminhos, cobertura, IDs opcionais e links; para migração/adopção, valide o catálogo antes de gravar o marcador do schema 2 e novamente depois. Use o validador opcional ou verificações equivalentes. Não declare conformidade sem validação real.
+4. Compare antes de escrever, valide caminhos, cobertura, IDs opcionais e links; para migração/adopção, valide o catálogo antes de gravar o marcador do schema 2 e novamente depois. Use o validador nativo opcional ou verificações equivalentes. Não declare conformidade sem validação real.
 
 ## Entrada única e índices adaptativos
 

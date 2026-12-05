@@ -1,0 +1,384 @@
+use serde_json::Value;
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+use tempfile::TempDir;
+
+fn put(root: &Path, path: &str, text: impl AsRef<[u8]>) {
+    let dest = root.join(path);
+    fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    fs::write(dest, text).unwrap();
+}
+
+fn index(rows: &[(&str, &str)], schema: Option<usize>) -> String {
+    let mut text = schema.map_or(String::new(), |s| {
+        format!("---\ndocumentation_schema: {s}\n---\n\n")
+    });
+    text.push_str("# Index\n\n<!-- doc-atlas:index -->\n| Assunto | Quando consultar | Documento / seção |\n| --- | --- | --- |\n");
+    for (topic, target) in rows {
+        text.push_str(&format!(
+            "| {topic} | Consult {topic} | [{topic}]({target}) |\n"
+        ));
+    }
+    text.push_str("<!-- /doc-atlas:index -->\n");
+    text
+}
+
+fn run(root: &Path, subcommand: &str, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_docatlas"))
+        .arg(subcommand)
+        .arg("--root")
+        .arg(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn data(output: &Output) -> Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
+        panic!(
+            "stdout: {}; stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })
+}
+
+fn has(report: &Value, term: &str) -> bool {
+    report["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["message"].as_str().unwrap_or("").contains(term))
+}
+
+#[test]
+fn flat_minimal_metadata_and_unicode_anchor() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(&[("Auth", "auth.md#sessão")], Some(2)),
+    );
+    put(r, "docs/auth.md", "# Auth\n\n## Sessão\n\nContract\n");
+    put(r, "AGENTS.md", "[Docs](docs/README.md)");
+    let out = run(r, "validate", &[]);
+    assert!(out.status.success(), "{:?}", data(&out));
+    assert_eq!(data(&out)["error_count"], 0);
+}
+
+#[test]
+fn hierarchical_monorepo() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(&[("API", "../packages/api/docs/README.md")], Some(2)),
+    );
+    put(
+        r,
+        "packages/api/docs/README.md",
+        index(&[("API", "auth.md")], None),
+    );
+    put(r, "packages/api/docs/auth.md", "# Auth");
+    let out = run(
+        r,
+        "validate",
+        &["--scope", "docs", "--scope", "packages/api/docs"],
+    );
+    assert!(out.status.success(), "{:?}", data(&out));
+    assert_eq!(data(&out)["metrics"]["indexes"], 2);
+}
+
+#[test]
+fn broken_links_orphan_and_anchor() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(&[("A", "a.md#missing"), ("B", "b.md")], Some(2)),
+    );
+    put(r, "docs/a.md", "# A\n");
+    put(r, "docs/orphan.md", "# Orphan");
+    let out = run(r, "validate", &[]);
+    let report = data(&out);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(has(&report, "anchor not found"));
+    assert!(has(&report, "broken or unsafe link"));
+    assert!(has(&report, "not indexed"));
+}
+
+#[test]
+fn duplicate_ids_and_dependencies() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(&[("A", "a.md"), ("B", "b.md")], Some(2)),
+    );
+    put(r, "docs/a.md", "---\nid: A\ndepends_on: [B]\n---\n# A");
+    put(r, "docs/b.md", "---\nid: A\n---\n# B");
+    let report = data(&run(r, "validate", &[]));
+    assert!(has(&report, "duplicate id"));
+    assert!(has(&report, "missing dependency"));
+    put(
+        r,
+        "docs/b.md",
+        "---\nid: B\nowner: existing\nstatus: draft\n---\n# B",
+    );
+    assert!(run(r, "validate", &[]).status.success());
+}
+
+#[test]
+fn duplicate_route_and_cycle() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(
+            &[("A", "area/README.md"), ("Duplicate", "area/README.md")],
+            Some(2),
+        ),
+    );
+    put(
+        r,
+        "docs/area/README.md",
+        index(&[("Hub", "../README.md")], None),
+    );
+    let report = data(&run(r, "validate", &[]));
+    assert!(has(&report, "duplicate route"));
+    assert!(has(&report, "index cycle"));
+}
+
+#[test]
+fn archive_ignored_and_unchanged() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(&[("Archive", "_archive/legacy/index.md")], Some(2)),
+    );
+    put(
+        r,
+        "docs/_archive/legacy/index.md",
+        index(&[("Old", "old.md")], None),
+    );
+    let bytes = [255, 0, 231];
+    put(r, "docs/_archive/legacy/old.md", bytes);
+    let out = run(r, "validate", &[]);
+    assert!(out.status.success(), "{:?}", data(&out));
+    assert_eq!(data(&out)["metrics"]["markdown_read"], 2);
+    assert_eq!(
+        fs::read(r.join("docs/_archive/legacy/old.md")).unwrap(),
+        bytes
+    );
+    let inv = data(&run(r, "inventory", &[]));
+    assert_eq!(inv["total"], 1);
+}
+
+#[test]
+fn traversal_and_ignored_paths() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(&[("A", "a.md"), ("Escape", "../../outside.md")], Some(2)),
+    );
+    put(r, "docs/a.md", "# A");
+    put(r, "docs/node_modules/ignored.md", "term");
+    put(r, "docs/redirect.md", "term");
+    put(r, "docs/.env.md", "term");
+    put(r, "docs/.gitignore", "private.md\n");
+    put(r, "docs/private.md", "term");
+    let report = data(&run(r, "validate", &["--exclude", "docs/redirect.md"]));
+    assert!(has(&report, "escapes project root"));
+    assert!(!has(&report, "not indexed"));
+    let result = data(&run(
+        r,
+        "search",
+        &["--query", "term", "--exclude", "docs/redirect.md"],
+    ));
+    assert_eq!(result["total_matches"], 0);
+}
+
+#[test]
+fn code_fences_links_references_and_encoded_paths() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(&[("A", "some%20file.md#same-1")], Some(2)),
+    );
+    put(r,"docs/some file.md", "# Same\n\n## Same\n\n[ref][other]\n\n[other]: next.md#next\n\n~~~md\n[missing](x.md)\n~~~\n\n\x60[missing](x.md)\x60\n");
+    put(r, "docs/next.md", "# Next");
+    put(
+        r,
+        "docs/README.md",
+        index(
+            &[("A", "some%20file.md#same-1"), ("Next", "next.md")],
+            Some(2),
+        ),
+    );
+    let out = run(r, "validate", &[]);
+    assert!(out.status.success(), "{:?}", data(&out));
+}
+
+#[test]
+fn budgets_read_only_and_diagnostic_limit() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(r, "docs/README.md", index(&[("A", "a.md")], Some(2)));
+    put(r, "docs/a.md", format!("# A\n\n{}", "text ".repeat(300)));
+    let bytes = fs::read(r.join("docs/a.md")).unwrap();
+    let a = data(&run(
+        r,
+        "validate",
+        &[
+            "--index-chars",
+            "20",
+            "--doc-chars",
+            "20",
+            "--max-issues",
+            "1",
+        ],
+    ));
+    let b = data(&run(
+        r,
+        "validate",
+        &[
+            "--index-chars",
+            "20",
+            "--doc-chars",
+            "20",
+            "--max-issues",
+            "1",
+        ],
+    ));
+    assert_eq!(a, b);
+    assert_eq!(a["ok"], true);
+    assert_eq!(a["truncated"], true);
+    assert_eq!(a["warning_count"], 2);
+    assert_eq!(fs::read(r.join("docs/a.md")).unwrap(), bytes);
+}
+
+#[test]
+fn schema_preflight_and_future_schema() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(r, "docs/README.md", index(&[], Some(1)));
+    assert!(!run(r, "validate", &[]).status.success());
+    assert!(run(r, "validate", &["--allow-legacy"]).status.success());
+    put(r, "docs/README.md", index(&[], Some(3)));
+    assert!(!run(r, "validate", &["--allow-legacy"]).status.success());
+}
+
+#[test]
+fn search_and_section_limits() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(r,"docs/a.md","# Heading\n\n## Contract\n\nNEEDLE first\n\n### Details\nneedle second\n\n## Other\nneedle third\n");
+    let out = run(r, "search", &["--query", "needle", "--limit", "1"]);
+    let s = data(&out);
+    assert_eq!(s["total_matches"], 3);
+    assert_eq!(s["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(s["truncated"], true);
+    let h = data(&run(
+        r,
+        "headings",
+        &["--file", "docs/a.md", "--limit", "2"],
+    ));
+    assert_eq!(h["total"], 4);
+    let section = data(&run(
+        r,
+        "section",
+        &["--file", "docs/a.md", "--anchor", "contract"],
+    ));
+    assert!(section["text"].as_str().unwrap().contains("needle second"));
+    assert!(!section["text"].as_str().unwrap().contains("needle third"));
+    let short = data(&run(
+        r,
+        "section",
+        &[
+            "--file",
+            "docs/a.md",
+            "--anchor",
+            "contract",
+            "--max-lines",
+            "2",
+        ],
+    ));
+    assert_eq!(short["truncated"], true);
+    assert_eq!(short["next_line"], 5);
+}
+
+#[test]
+fn index_row_malformed_and_reference_links() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(&[("A", "a.md")], Some(2)).replace("| A | Consult A |", "| A | extra | Consult A |"),
+    );
+    put(r, "docs/a.md", "# A\n\n[other][ref]\n\n[ref]: missing.md");
+    let report = data(&run(r, "validate", &[]));
+    assert!(has(&report, "three non-empty cells"));
+    assert!(has(&report, "broken or unsafe link"));
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_is_never_followed() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    let other = TempDir::new().unwrap();
+    put(
+        r,
+        "docs/README.md",
+        index(&[("Alias", "alias.md")], Some(2)),
+    );
+    put(other.path(), "private.md", "# Private\nSENSITIVE");
+    std::os::unix::fs::symlink(other.path().join("private.md"), r.join("docs/alias.md")).unwrap();
+    let report = data(&run(r, "validate", &[]));
+    assert!(has(&report, "symlink"));
+    assert_eq!(
+        data(&run(r, "search", &["--query", "SENSITIVE"]))["total_matches"],
+        0
+    );
+}
+
+#[test]
+fn benchmark_small_and_large() {
+    for (a, t) in [("2", "2"), ("3", "15")] {
+        let out = Command::new(env!("CARGO_BIN_EXE_docatlas"))
+            .args(["bench", "--areas", a, "--topics", t, "--samples", "4"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", data(&out));
+        let report = data(&out);
+        assert_eq!(report["ok"], true);
+        for mode in ["native", "flat", "adaptive"] {
+            assert_eq!(report["results"][mode]["correct"], 4);
+        }
+        if a == "3" {
+            assert!(
+                report["results"]["adaptive"]["median_context_chars"]
+                    .as_f64()
+                    .unwrap()
+                    < report["results"]["flat"]["median_context_chars"]
+                        .as_f64()
+                        .unwrap()
+            );
+        }
+    }
+}

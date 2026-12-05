@@ -1,0 +1,147 @@
+name: Build DocAtlas marketplace
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the tested snapshot to the marketplace branch
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: docatlas-marketplace-release
+  cancel-in-progress: false
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x64
+            suffix: .exe
+            rustflags: '-C target-feature=+crt-static'
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            platform: windows-arm64
+            suffix: .exe
+            rustflags: '-C target-feature=+crt-static'
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            platform: linux-x64
+            suffix: ''
+            rustflags: ''
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux-arm64
+            suffix: ''
+            rustflags: ''
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos-x64
+            suffix: ''
+            rustflags: ''
+          - os: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+            suffix: ''
+            rustflags: ''
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+      SUFFIX: ${{ matrix.suffix }}
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add --toolchain stable "$TARGET"
+      - name: Linux static linker
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          key="CARGO_TARGET_$(printf '%s' "$TARGET" | tr '[:lower:]-' '[:upper:]_')_LINKER"
+          printf '%s=musl-gcc\n' "$key" >> "$GITHUB_ENV"
+      - name: Test and compile
+        run: |
+          cargo +stable test --locked --target "$TARGET"
+          cargo +stable build --locked --release --target "$TARGET"
+      - name: Smoke test
+        run: |
+          exe="target/$TARGET/release/docatlas$SUFFIX"
+          "$exe" --version
+          "$exe" validate --root examples/doc-atlas/small-project
+          "$exe" validate --root examples/doc-atlas/large-project
+          "$exe" bench --areas 3 --topics 15 --samples 6
+          mkdir -p dist
+          cp "$exe" "dist/docatlas$SUFFIX"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docatlas-${{ matrix.platform }}
+          path: dist/docatlas${{ matrix.suffix }}
+          if-no-files-found: error
+  package:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: docatlas-*
+          path: ${{ runner.temp }}/docatlas-binaries
+      - name: Assemble installable marketplace snapshot
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin refs/heads/marketplace >/dev/null; then
+            git fetch origin refs/heads/marketplace:refs/remotes/origin/marketplace
+            git switch -c release-snapshot origin/marketplace
+            git read-tree --reset -u "$GITHUB_SHA"
+          else
+            git switch -c release-snapshot "$GITHUB_SHA"
+          fi
+          bin="plugins/doc-atlas/skills/doc-atlas/bin"
+          rm -rf "$bin"
+          mkdir -p "$bin"
+          for platform in windows-x64 windows-arm64 linux-x64 linux-arm64 macos-x64 macos-arm64; do
+            exe=docatlas
+            case "$platform" in windows-*) exe=docatlas.exe;; esac
+            source="$RUNNER_TEMP/docatlas-binaries/docatlas-$platform/$exe"
+            test -s "$source"
+            mkdir -p "$bin/$platform"
+            cp "$source" "$bin/$platform/$exe"
+            chmod 755 "$bin/$platform/$exe"
+          done
+          (cd "$bin"; find . -type f -name 'docatlas*' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          printf 'source_commit=%s\n' "$GITHUB_SHA" > "$bin/BUILD-SOURCE.txt"
+          git add -f "$bin"
+          git archive --format=zip --output="$RUNNER_TEMP/docatlas-marketplace.zip" "$(git write-tree)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docatlas-marketplace
+          path: ${{ runner.temp }}/docatlas-marketplace.zip
+          if-no-files-found: error
+      - name: Publish marketplace branch (explicit opt-in)
+        if: inputs.publish
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if ! git diff --cached --quiet; then
+            git commit -m "Build DocAtlas marketplace from $GITHUB_SHA"
+          fi
+          git push origin HEAD:refs/heads/marketplace

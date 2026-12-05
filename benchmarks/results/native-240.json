@@ -1,0 +1,32 @@
+{
+  "documents": 240,
+  "mode": "rust_offline_proxy",
+  "notes": "Synthetic exact-key queries; characters presented, not LLM tokens. Direct search measures native JSON output; index routing measures index text plus section. Local timing only; no agent execution.",
+  "ok": true,
+  "results": {
+    "adaptive": {
+      "correct": 24,
+      "median_context_chars": 3713.0,
+      "median_elapsed_ms": 0.42525,
+      "median_files_read": 3.0,
+      "median_simulated_calls": 3.0,
+      "trials": 24
+    },
+    "flat": {
+      "correct": 24,
+      "median_context_chars": 32386.0,
+      "median_elapsed_ms": 0.31384999999999996,
+      "median_files_read": 2.0,
+      "median_simulated_calls": 2.0,
+      "trials": 24
+    },
+    "native": {
+      "correct": 24,
+      "median_context_chars": 209.0,
+      "median_elapsed_ms": 58.5814,
+      "median_files_read": 240.0,
+      "median_simulated_calls": 1.0,
+      "trials": 24
+    }
+  }
+}

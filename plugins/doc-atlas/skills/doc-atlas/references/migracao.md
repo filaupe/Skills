@@ -18,4 +18,4 @@
 
 Extraia rotas úteis de catálogos antigos para o hub ou índices locais. Use marcadores e tabela do schema 2; não repita o catálogo no README ou AGENTS. Adapte apenas a seção documental, mantendo prefixo, sufixo, quebras de linha e escopos não relacionados. Não crie árvores vazias.
 
-Valide unicidade de IDs (quando usados), dependências, cobertura no escopo, links e âncoras, referências de entrada, preservação de fatos e bytes. O validador opcional suporta uma verificação prévia de migração com --allow-legacy; verifique novamente sem essa opção após marcar schema 2. Se houver bloqueio, não anuncie conformidade. Uma reexecução sem mudanças reais deve preservar todos os arquivos byte a byte, inclusive ordem e metadados.
+Valide unicidade de IDs (quando usados), dependências, cobertura no escopo, links e âncoras, referências de entrada, preservação de fatos e bytes. O validador nativo opcional suporta uma verificação prévia de migração com --allow-legacy; verifique novamente sem essa opção após marcar schema 2. Se houver bloqueio, não anuncie conformidade. Uma reexecução sem mudanças reais deve preservar todos os arquivos byte a byte, inclusive ordem e metadados.

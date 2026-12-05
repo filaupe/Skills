@@ -8,6 +8,6 @@ Os dados são fictícios, gerados pelo benchmark de recuperação. Os exemplos f
 Para validar na raiz do marketplace:
 
 ```powershell
-python -B plugins/doc-atlas/skills/doc-atlas/scripts/validate.py --root examples/doc-atlas/small-project
-python -B plugins/doc-atlas/skills/doc-atlas/scripts/validate.py --root examples/doc-atlas/large-project
+cargo run --locked -- validate --root examples/doc-atlas/small-project
+cargo run --locked -- validate --root examples/doc-atlas/large-project
 ```

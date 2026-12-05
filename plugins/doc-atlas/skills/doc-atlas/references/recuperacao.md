@@ -8,6 +8,8 @@
 
 ## Ferramentas opcionais
 
+Prefira o [núcleo nativo](nativo.md) para busca literal, inventário, cabeçalhos e leitura limitada quando ele estiver disponível na própria instalação. Use `search` com escopo estreito e limite de resultados, `headings` para localizar âncoras e `section` para obter somente o trecho útil. Se o caminho ou trecho for conhecido e a leitura nativa do agente for mais simples, use-a diretamente. Não execute auditoria nem inventário amplo para consultas pontuais. Se o binário estiver indisponível, continue sem instalar nada.
+
 Se ripgrep estiver disponível, exemplos (adapte caminhos/termos ao projeto, não execute literalmente valores de exemplo):
 
 ```powershell

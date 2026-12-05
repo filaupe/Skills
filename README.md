@@ -2,44 +2,35 @@
 
 Marketplace de plugins e skills para agentes de IA no Codex.
 
-## Plugins
-
 | Plugin | Versão | Descrição |
 | --- | --- | --- |
-| [DocAtlas](plugins/doc-atlas/skills/doc-atlas/SKILL.md) | 0.2.0 | Engenharia de contexto documental: recuperação progressiva, organização adaptativa, auditoria e manutenção incremental. |
+| [DocAtlas](plugins/doc-atlas/skills/doc-atlas/SKILL.md) | 0.3.0 | Engenharia de contexto documental com núcleo Rust nativo, recuperação progressiva, organização adaptativa e manutenção incremental. |
 
 ## Instalação no Codex
 
-### A partir de um clone local
+### Marketplace local
 
-Na raiz deste repositório, execute:
+A partir da raiz deste repositório:
 
 ```powershell
 codex plugin marketplace add .
 codex plugin add doc-atlas@filaupe-skills
 ```
 
-Como alternativa ao segundo comando, abra o diretório de plugins no aplicativo Codex, selecione **Filaupe Skills** e instale **DocAtlas**.
+A distribuição inclui executáveis pré-compilados para Windows, Linux e macOS (x64/ARM64).
 
-### A partir do GitHub
+### Distribuição pelo GitHub (sem GitHub Actions)
 
-Após a publicação, substitua o endereço de exemplo pelo endereço real do repositório:
+Após publicar as alterações no repositório, instale diretamente da branch que contém os binários:
 
 ```powershell
-codex plugin marketplace add https://github.com/OWNER/REPOSITORY.git
+codex plugin marketplace add filaupe/Skills --ref main
 codex plugin add doc-atlas@filaupe-skills
 ```
 
-Para consultar ou atualizar o catálogo:
+Não é necessário instalar Rust, Python, Node.js ou baixar executáveis separadamente. Os binários fazem parte do plugin. Na ausência de binário compatível, use as ferramentas nativas do agente. O GitHub Actions é opcional. Windows ARM64 e macOS foram compilados por cross-compilation e ainda precisam de testes de execução nos sistemas-alvo.
 
-```powershell
-codex plugin marketplace list
-codex plugin marketplace upgrade filaupe-skills
-```
-
-## DocAtlas: uso
-
-Em uma sessão do projeto desejado, selecione a skill DocAtlas ou invoque `$doc-atlas` quando disponível. Não é necessário usar a skill para todas as tarefas.
+## Uso
 
 | Operação | Exemplo |
 | --- | --- |
@@ -48,34 +39,44 @@ Em uma sessão do projeto desejado, selecione a skill DocAtlas ou invoque `$doc-
 | organize | Adapte a documentação para índices compactos, preservando fatos e autoria. |
 | maintain | Atualize apenas os documentos e índices afetados por esta alteração. |
 
-O schema 2 preserva projetos já estruturados, usa um hub único com índices hierárquicos sob demanda, mantém instruções AGENTS compactas e não exige metadados de responsável ou status. Em documentos comuns, front matter é opcional. Migrações do schema 1 preservam fatos, créditos, links e IDs existentes; versões superiores não são rebaixadas.
+Use a skill `$doc-atlas` quando pertinente. O schema 2 preserva estruturas existentes, possui hub adaptativo, não gera owner/status e não exige front matter em documentos comuns.
 
-A skill é declarativa e funciona com ferramentas nativas de arquivos. Python 3.10+, ripgrep e RTK são opcionais; não há dependência de servidor MCP, embeddings ou banco de dados. A compatibilidade do marketplace foi testada no Codex; outros agentes que suportem Agent Skills precisam de sua instalação correspondente.
+O executável Rust oferece `inventory`, `search`, `headings`, `section`, `validate` e `bench`. O núcleo é somente leitura para operações em projetos, funciona offline e retorna JSON compacto. Veja [instruções do núcleo nativo](plugins/doc-atlas/skills/doc-atlas/references/nativo.md).
 
-## Validação e exemplos
+## Desenvolvimento (não necessário para instalar)
 
-Na raiz deste repositório:
-
-```powershell
-python -B -m unittest discover -s tests -v
-python -B plugins/doc-atlas/skills/doc-atlas/scripts/validate.py --root examples/doc-atlas/small-project
-python -B plugins/doc-atlas/skills/doc-atlas/scripts/validate.py --root examples/doc-atlas/large-project
-```
-
-Para validar seu próprio projeto, use o caminho real da skill instalada ou clonada:
+Rust stable e Cargo são necessários somente para desenvolvimento e compilação. As dependências estão fixadas em Cargo.lock. No Windows, para construir com runtime C estático:
 
 ```powershell
-python -B plugins/doc-atlas/skills/doc-atlas/scripts/validate.py --root "CAMINHO_DO_PROJETO" --index docs/README.md --json
+$env:RUSTFLAGS = "-C target-feature=+crt-static"
+cargo test --locked
+cargo build --release --locked --target x86_64-pc-windows-msvc
 ```
 
-Consulte `--help` para caminhos de hub alternativos, múltiplos escopos, exclusões e verificação prévia de migração. O validador é somente leitura, suporta links Markdown inline e um subconjunto simples de YAML/âncoras; casos complexos, links de referência e semântica exigem revisão manual.
+A compilação local utiliza Rust/MSVC para Windows x64 e uma imagem Docker fixada por digest com cargo-zigbuild para os outros cinco alvos (Windows ARM64 GNU LLVM/UCRT, Linux musl e macOS). Pode usar um Docker remoto via SSH, sem bind mounts nem GitHub Actions. Para reproduzir a distribuição a partir do Windows:
 
-- [Exemplos de navegação](examples/doc-atlas/README.md)
+```powershell
+.\build-release.ps1 -DockerContext g15 -StageUnixExecutables
+```
+
+Omita `-DockerContext` para usar o contexto Docker atual. `-StageUnixExecutables` registra somente os quatro executáveis Unix com permissão de execução no índice Git. A etapa de publicação é manual; o workflow existente é uma alternativa opcional. O pacote inclui SHA-256, mas não assinatura digital externa.
+
+Para desenvolver/testar em qualquer plataforma com Rust:
+
+```text
+cargo test --locked
+cargo run --locked -- validate --root examples/doc-atlas/small-project
+cargo run --locked -- validate --root examples/doc-atlas/large-project
+cargo run --release --locked -- bench
+```
+
+- [Exemplos](examples/doc-atlas/README.md)
 - [Benchmark e metodologia](benchmarks/README.md)
-- [Resultado offline](benchmarks/results/offline-240.json)
+- [Comparação Rust versus Python](benchmarks/results/validator-rust-vs-python.json)
+- [Benchmark de recuperação em Rust](benchmarks/results/native-240.json)
 
-O benchmark offline não mede tokens reais; o modo opcional com Codex usa quota. Não há garantia universal de economia de tokens ou tempo.
+Os benchmarks locais não medem tokens reais de IA e não garantem ganhos universais.
 
 ## Licença
 
-[Unlicense](LICENSE).
+[Unlicense](LICENSE). As dependências Rust utilizadas possuem suas próprias licenças, identificadas no Cargo.lock e nos respectivos pacotes.
