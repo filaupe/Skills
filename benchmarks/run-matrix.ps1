@@ -11,6 +11,8 @@ $pluginVersion=(Get-Content -Raw -Encoding UTF8 (Join-Path $repo 'plugins/doc-at
 $native=Join-Path $homeDir ('plugins/cache/filaupe-skills/doc-atlas/'+$pluginVersion+'/skills/doc-atlas/bin/windows-x64/docatlas.exe')
 if(!(Test-Path -LiteralPath $native)){throw 'DocAtlas binary missing'}
 if((& $native --version) -ne ('docatlas '+$pluginVersion)){throw 'Installed native binary version mismatch'}
+$registered=@(codex mcp list --json|ConvertFrom-Json|Where-Object {$_.name -eq 'docatlas' -and $_.enabled})
+if($registered.Count -ne 1){throw 'Register the installed DocAtlas MCP before benchmarking'}
 $cli=Get-Command codex
 $exe=if($cli.Source.EndsWith('.exe')){$cli.Source}else{
     $pkg=Join-Path (Split-Path $cli.Source) 'node_modules/@openai/codex/node_modules/@openai/codex-win32-x64'
@@ -84,11 +86,14 @@ $worker={
     $utf8=[Text.UTF8Encoding]::new($false)
     function Q([string]$s){'"'+($s -replace '(\\*)"','$1$1\"' -replace '(\\+)$','$1$1')+'"'}
     $enable=if($scenario -in @('disabled','unindexed')){'false'}else{'true'}
-    $prompt=$case.question+' Consulte os arquivos locais do projeto pelo terminal do Codex quando necessário. Não modifique arquivos, não use serviços externos nem outros projetos. Cite os caminhos relativos dos arquivos que sustentam a resposta. Seja conciso.'
+    $prompt=$case.question+' Consulte somente as ferramentas e arquivos locais do projeto quando necessário. Não modifique arquivos, não use serviços externos nem outros projetos. Cite os caminhos relativos dos arquivos que sustentam a resposta. Seja conciso.'
     if($scenario -eq 'explicit'){$prompt='$doc-atlas '+$prompt}
+    if($scenario -eq 'mcp-direct'){
+        $prompt=if($case.id -eq 'code-only'){'Use DocAtlas somente se a tarefa realmente depender de documentação. '+$prompt}else{'Use diretamente a ferramenta MCP adequada do servidor docatlas (retrieve_docs, read_sections ou audit_docs). Não abra a skill nem execute o binário pelo terminal se o MCP fornecer evidência suficiente. '+$prompt}
+    }
     if($scenario -in @('disabled','unindexed')){$prompt+=' Não utilize DocAtlas, nem consulte seu cache nesta sessão de controle.'}
     $label=$case.id+'-'+$scenario
-    $argList=@('exec','--json','--ephemeral','--skip-git-repo-check','--sandbox','read-only','--cd',$root,'-m',$model,'-c',('model_reasoning_effort="'+$effort+'"'),'-c','windows.sandbox="unelevated"','-c','approval_policy="never"','-c','features.hooks=false','-c',('plugins."doc-atlas@filaupe-skills".enabled='+$enable),$prompt)
+    $argList=@('exec','--json','--ephemeral','--skip-git-repo-check','--sandbox','read-only','--cd',$root,'-m',$model,'-c',('model_reasoning_effort="'+$effort+'"'),'-c','windows.sandbox="unelevated"','-c','approval_policy="never"','-c','features.hooks=false','-c',('plugins."doc-atlas@filaupe-skills".enabled='+$enable),'-c',('mcp_servers.docatlas.enabled='+$enable),$prompt)
     $psi=[Diagnostics.ProcessStartInfo]::new()
     $psi.FileName=$exe;$psi.Arguments=($argList|ForEach-Object {Q ([string]$_)}) -join ' ';$psi.WorkingDirectory=$root
     $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true;$psi.RedirectStandardInput=$true;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
@@ -109,6 +114,8 @@ $worker={
     $usage=if($turns.Count){$turns[-1].usage}else{$null}
     $tools=@($events|Where-Object {$_.type -eq 'item.completed' -and $_.item.type -in @('command_execution','mcp_tool_call','web_search','dynamic_tool_call','collab_tool_call','file_change')})
     $commands=@($tools|Where-Object {$_.item.type -eq 'command_execution'})
+    $mcp=@($tools|Where-Object {$_.item.type -eq 'mcp_tool_call' -and $_.item.server -eq 'docatlas'})
+    $mcpOk=@($mcp|Where-Object {$_.item.status -eq 'completed' -and !$_.item.error -and $_.item.result.is_error -ne $true -and $_.item.result.isError -ne $true})
     $messages=@($events|Where-Object {$_.type -eq 'item.completed' -and $_.item.type -eq 'agent_message'}|ForEach-Object {$_.item.text})
     $answer=if($messages.Count){[string]$messages[-1]}else{''}
     $normalized=$answer.Replace('\','/');$hits=0;$missed=@()
@@ -126,20 +133,20 @@ $worker={
     [pscustomobject][ordered]@{
         question=$case.id;corpus=$case.corpus;scenario=$scenario;model=$model;effort=$effort;correct=$correct;matched=$hits;expected_count=@($case.expected).Count;missing=$missed
         elapsed_ms=[math]::Round($watch.Elapsed.TotalMilliseconds);exit_code=$exit;timed_out=$timedOut;quota_error=$quota;usage=$usage;tool_calls=$tools.Count;command_calls=$commands.Count
-        native_attempts=$nativeCommands.Count;native_executed=$nativeExecuted.Count;skill_reads=$skillReads.Count;observed_plugin_use=($nativeExecuted.Count -gt 0 -or $skillReads.Count -gt 0);rg_calls=$rg.Count;document_command_calls=$docReads.Count;command_output_chars=$outputChars
+        native_attempts=$nativeCommands.Count;native_executed=$nativeExecuted.Count;skill_reads=$skillReads.Count;observed_plugin_use=($nativeExecuted.Count -gt 0 -or $skillReads.Count -gt 0 -or $mcpOk.Count -gt 0);mcp_calls=$mcp.Count;mcp_success=$mcpOk.Count;mcp_tools=@($mcp|ForEach-Object {$_.item.tool});mcp_output_chars=(@($mcp|ForEach-Object {$_.item.result.content|ForEach-Object {([string]$_.text).Length}})|Measure-Object -Sum).Sum;rg_calls=$rg.Count;document_command_calls=$docReads.Count;command_output_chars=$outputChars
         answer=$answer;expected=@($case.expected);errors=$errorEvents
         commands=@($commands|ForEach-Object {[ordered]@{command=$_.item.command;exit_code=$_.item.exit_code;output_chars=([string]$_.item.aggregated_output).Length}})
     }
 }
 function Save-Report{
-    $report=[ordered]@{schema=2;mode='activation-matrix';codex=$version;plugin_version=$pluginVersion;model=$Model;effort=$Effort;question_count=$Questions;parallelism=$Parallel;global_agents_sha256=$hashes['AGENTS.md'];note='Synthetic fixed facts. disabled/automatic/explicit use the same indexed fixture; extra unindexed baseline on selected large queries. Disabled/unindexed explicitly prohibit reading the plugin cache; audit accepts index-relative missing paths with the source index cited. Explicit uses CLI $doc-atlas prefix, not a forced Rust call. Read-only sandbox; user config retained; hooks disabled per session, no global edits. Warm shared cache; parallel sessions affect latency. Observed use means skill read or native command in trace; absence is not proof skill metadata was not loaded.';cases=@($cases|Select-Object -First $Questions);runs=$results.ToArray()}
+    $report=[ordered]@{schema=2;mode='activation-matrix';codex=$version;plugin_version=$pluginVersion;model=$Model;effort=$Effort;question_count=$Questions;parallelism=$Parallel;global_agents_sha256=$hashes['AGENTS.md'];note='Synthetic fixed facts. disabled/automatic/explicit/mcp-direct use the same indexed fixture; extra unindexed baseline on selected large queries. Disabled/unindexed explicitly prohibit reading the plugin cache; audit accepts index-relative missing paths with the source index cited. Explicit uses CLI $doc-atlas prefix; mcp-direct requests the registered MCP. Disabled/unindexed disable both plugin and MCP. Prompt is neutral about terminal usage. Read-only sandbox; user config retained; hooks disabled per session, no global edits. Warm shared cache; parallel sessions affect latency. Observed use means skill read, native command or completed DocAtlas MCP call in trace; absence is not proof skill metadata was not loaded.';cases=@($cases|Select-Object -First $Questions);runs=$results.ToArray()}
     Write-Text $out ($report|ConvertTo-Json -Depth 16)
 }
 function Record-Job($job){
     $r=Receive-Job -Job $job -ErrorAction Continue
     if($r){
         $r=@($r)[-1];$results.Add($r)
-        $short=$r|Select-Object question,corpus,scenario,correct,matched,expected_count,elapsed_ms,exit_code,timed_out,quota_error,usage,tool_calls,native_executed,skill_reads,observed_plugin_use,rg_calls,command_output_chars,answer,missing
+        $short=$r|Select-Object question,corpus,scenario,correct,matched,expected_count,elapsed_ms,exit_code,timed_out,quota_error,usage,tool_calls,native_executed,skill_reads,observed_plugin_use,mcp_calls,mcp_success,mcp_tools,mcp_output_chars,rg_calls,command_output_chars,answer,missing
         'DONE '+($short|ConvertTo-Json -Depth 8 -Compress)
         if($r.quota_error){$script:quotaStop=$true}
     }else{"JOB_FAILED $($job.Id) $($job.State)"}
@@ -183,8 +190,8 @@ try{
     $quotaStop=$false
     for($i=0;$i -lt $Questions -and !$quotaStop;$i++){
         $case=$cases[$i];$root=Join-Path $base $case.corpus
-        $modes=@('disabled','automatic','explicit')
-        $order=@($modes[($i%3)],$modes[(($i+1)%3)],$modes[(($i+2)%3)])
+        $modes=@('disabled','automatic','explicit','mcp-direct')
+        $order=@(0..($modes.Count-1)|ForEach-Object {$modes[(($i+$_)%$modes.Count)]})
         if($case.unindexed -and !$SkipUnindexed){$order+='unindexed'}
         for($start=0;$start -lt $order.Count -and !$quotaStop;$start+=$Parallel){
             $batch=@($order|Select-Object -Skip $start -First $Parallel)

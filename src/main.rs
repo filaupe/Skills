@@ -2,6 +2,7 @@ mod benchmark;
 mod brief;
 mod find;
 mod markdown;
+mod mcp;
 mod retrieve;
 mod scope;
 mod validate;
@@ -142,6 +143,11 @@ enum Commands {
         max_lines: usize,
         #[arg(long, default_value_t = 4000)]
         max_chars: usize,
+    },
+    /// Serve documentation tools over MCP STDIO; root is fixed at startup.
+    Mcp {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
     },
     /// Reproducible offline synthetic benchmark; no LLM calls.
     Bench {
@@ -395,6 +401,10 @@ fn execute(cli: Cli) -> Result<u8, String> {
             } else {
                 emit(&result, pretty)?;
             }
+            Ok(0)
+        }
+        Commands::Mcp { root } => {
+            mcp::run(&root)?;
             Ok(0)
         }
         Commands::Bench {

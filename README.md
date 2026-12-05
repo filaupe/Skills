@@ -4,7 +4,7 @@ Marketplace de plugins e skills para agentes de IA no Codex.
 
 | Plugin | Versão | Descrição |
 | --- | --- | --- |
-| [DocAtlas](plugins/doc-atlas/skills/doc-atlas/SKILL.md) | 0.4.0 | Engenharia de contexto documental com núcleo Rust nativo, recuperação progressiva, organização adaptativa e manutenção incremental. |
+| [DocAtlas](plugins/doc-atlas/skills/doc-atlas/SKILL.md) | 0.5.0 | Engenharia de contexto documental com núcleo Rust nativo, recuperação progressiva, organização adaptativa e manutenção incremental. |
 
 ## Instalação no Codex
 
@@ -30,6 +30,26 @@ codex plugin add doc-atlas@filaupe-skills
 
 Não é necessário instalar Rust, Python, Node.js ou baixar executáveis separadamente. Os binários fazem parte do plugin. Na ausência de binário compatível, use as ferramentas nativas do agente. O GitHub Actions é opcional. Windows ARM64 e macOS foram compilados por cross-compilation e ainda precisam de testes de execução nos sistemas-alvo.
 
+### Ativar o servidor MCP local (0.5.0)
+
+O plugin inclui o servidor Rust, mas o Codex precisa registrar o executável da instalação separadamente, preservando o diretório do projeto como raiz de leitura. Após instalar ou atualizar o marketplace, execute uma vez o script apropriado na pasta do plugin instalado:
+
+```powershell
+$homeCodex = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+$plugin = Join-Path $homeCodex 'plugins/cache/filaupe-skills/doc-atlas/0.5.0'
+& (Join-Path $plugin 'scripts/register-mcp.ps1')
+```
+
+Em Linux/macOS:
+
+```sh
+sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.5.0/scripts/register-mcp.sh"
+```
+
+Ou registre manualmente: `codex mcp add docatlas -- /caminho/absoluto/docatlas mcp` (selecione o binário da sua plataforma). Não fixe o `cwd` na pasta do plugin. Abra uma nova sessão do Codex no projeto. As ferramentas `retrieve_docs`, `read_sections` e `audit_docs` ficam disponíveis diretamente, sem uma leitura prévia da skill. O registro não depende de hooks, Python, Node ou serviços externos; usa apenas o Codex e o executável instalado.
+
+Para atualizar, rode `codex plugin marketplace upgrade filaupe-skills`, `codex plugin add doc-atlas@filaupe-skills` e registre novamente o binário da nova versão. Para remover o MCP, use `codex mcp remove docatlas`. A skill e o MCP têm controles de ativação independentes. Veja [escopo e segurança do MCP](plugins/doc-atlas/skills/doc-atlas/references/mcp.md).
+
 ## Uso
 
 | Operação | Exemplo |
@@ -41,7 +61,7 @@ Não é necessário instalar Rust, Python, Node.js ou baixar executáveis separa
 
 Use a skill `$doc-atlas` quando pertinente. O schema 2 preserva estruturas existentes, possui hub adaptativo, não gera owner/status e não exige front matter em documentos comuns.
 
-O executável Rust oferece `find`, `inventory`, `search`, `headings`, `section`, `validate` e `bench`. A versão 0.4 prioriza o núcleo nativo na recuperação documental: `find` ranqueia trechos por assunto e pistas dos índices, `search` aceita consultas literais em lote, `section --heading` localiza seções pelo título e `--brief` fornece saída textual concisa. O núcleo é somente leitura, offline e mantém JSON como saída padrão. O ranking é lexical e não garante a resposta correta; confirme as evidências. Veja [instruções do núcleo nativo](plugins/doc-atlas/skills/doc-atlas/references/nativo.md).
+A versão 0.5 oferece três ferramentas MCP locais (`retrieve_docs`, `read_sections`, `audit_docs`) e mantém os comandos CLI `find`, `inventory`, `search`, `headings`, `section`, `validate` e `bench`. O servidor `mcp` usa o SDK oficial RMCP, agrupa consultas, aplica um orçamento global de saída e limita as leituras ao projeto definido pelo host. O núcleo é somente leitura, offline e mantém JSON como saída CLI padrão. O ranking é lexical; confirme as evidências. Veja [instruções do núcleo nativo](plugins/doc-atlas/skills/doc-atlas/references/nativo.md).
 
 ## Desenvolvimento (não necessário para instalar)
 
@@ -79,4 +99,4 @@ Os benchmarks locais não medem tokens reais de IA e não garantem ganhos univer
 
 ## Licença
 
-[Unlicense](LICENSE). As dependências Rust utilizadas possuem suas próprias licenças, identificadas no Cargo.lock e nos respectivos pacotes.
+[Unlicense](LICENSE). As dependências Rust possuem suas próprias licenças. Consulte o [inventário e textos de terceiros](plugins/doc-atlas/licenses/README.md).

@@ -1,6 +1,6 @@
 {
   "name": "doc-atlas",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Recupere respostas em documentação local, encontre seções e audite índices com um núcleo Rust offline, organize e mantenha documentos.",
   "license": "Unlicense",
   "keywords": [

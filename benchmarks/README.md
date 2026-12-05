@@ -14,3 +14,15 @@ Um usuário com o binário distribuído também pode executar docatlas bench sem
 - [Resultado offline histórico 0.2.0](results/offline-240.json)
 
 A implementação Python anterior e seu harness opcional para benchmark de Codex real foram arquivados em legacy/python-0.2 para preservar a reprodução histórica. Não são instalados com a skill, não participam do CI ativo, não são necessários para uso, e o modo real não foi executado nesta migração.
+
+## Benchmark com Codex real (Windows)
+
+Depois de instalar a versão correspondente e registrar o servidor MCP, execute:
+
+```powershell
+.\benchmarks\run-matrix.ps1 -Questions 8 -Parallel 3
+```
+
+A matriz usa dados sintéticos fixos e novas sessões read-only. Compara plugin e MCP desabilitados, ativação automática, chamada explícita da skill e chamada direta ao MCP. Três questões também usam corpus sem índice. O teste de código puro mede impacto fora da documentação. Registra tokens de entrada, cache, saída, acertos, chamadas MCP e de terminal, tempo e erros. Hooks são desabilitados apenas durante o teste. O cache do modelo e a concorrência podem afetar tempos e consumo sem cache. Os prompts da versão 0.5 são neutros quanto ao terminal para evitar indução. O controle desabilita tanto o plugin quanto o MCP registrado separadamente.
+
+Os resultados brutos ficam locais e podem conter caminhos do ambiente; não publique os logs sem sanitização. Não compare tokens consumidos com estimativas de caracteres do benchmark offline. Não conclua economia causal com uma única rodada.
