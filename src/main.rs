@@ -1,4 +1,6 @@
 mod benchmark;
+mod brief;
+mod find;
 mod markdown;
 mod retrieve;
 mod scope;
@@ -26,6 +28,8 @@ struct Cli {
     pretty: bool,
     #[arg(long, global = true, hide = true)]
     json: bool,
+    #[arg(long, global = true, conflicts_with_all = ["pretty", "json"], help = "Concise line-oriented output for agents")]
+    brief: bool,
     #[command(subcommand)]
     command: Commands,
 }
@@ -81,18 +85,31 @@ enum Commands {
         #[arg(long)]
         include_archive_indexes: bool,
     },
-    /// Search for a literal term in Markdown; return bounded matching lines.
+    /// Search literal terms in one pass; repeat --query for independent queries.
     Search {
         #[command(flatten)]
         scope: ScopeArgs,
-        #[arg(long)]
-        query: String,
+        #[arg(long, required = true)]
+        query: Vec<String>,
         #[arg(long)]
         case_sensitive: bool,
         #[arg(long, default_value_t = 20)]
         limit: usize,
         #[arg(long, default_value_t = 400)]
         max_line_chars: usize,
+    },
+    /// Retrieve ranked evidence by topic or phrase, using catalog hints and local text.
+    Find {
+        #[command(flatten)]
+        scope: ScopeArgs,
+        #[arg(long, required = true)]
+        query: Vec<String>,
+        #[arg(long, default_value_t = 2, help = "Candidate files per query")]
+        limit: usize,
+        #[arg(long, default_value_t = 1000)]
+        max_chars: usize,
+        #[arg(long, default_value_t = 2000)]
+        max_files: usize,
     },
     /// List headings and line ranges of one Markdown file.
     Headings {
@@ -105,14 +122,20 @@ enum Commands {
         #[arg(long, default_value_t = 0)]
         offset: usize,
     },
-    /// Read a heading or a bounded line range of a Markdown file.
+    /// Read a heading or bounded line range of one Markdown file.
     Section {
         #[arg(long, default_value = ".")]
         root: PathBuf,
         #[arg(long)]
         file: PathBuf,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "heading")]
         anchor: Option<String>,
+        #[arg(
+            long,
+            conflicts_with = "anchor",
+            help = "Heading title, accent/case insensitive; ambiguous titles are rejected"
+        )]
+        heading: Option<String>,
         #[arg(long)]
         start_line: Option<usize>,
         #[arg(long, default_value_t = 80)]
@@ -140,6 +163,17 @@ fn bounded(value: usize, max: usize, label: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_queries(queries: &[String]) -> Result<(), String> {
+    bounded(queries.len(), 16, "queries")?;
+    if queries
+        .iter()
+        .any(|q| q.trim().is_empty() || q.chars().count() > 1000)
+    {
+        return Err("each query must contain 1 to 1000 characters".into());
+    }
+    Ok(())
+}
+
 fn emit<T: Serialize>(value: &T, pretty: bool) -> Result<(), String> {
     let value = if pretty {
         serde_json::to_string_pretty(value)
@@ -152,6 +186,7 @@ fn emit<T: Serialize>(value: &T, pretty: bool) -> Result<(), String> {
 
 fn execute(cli: Cli) -> Result<u8, String> {
     let pretty = cli.pretty;
+    let brief = cli.brief;
     match cli.command {
         Commands::Validate {
             scope,
@@ -179,7 +214,11 @@ fn execute(cli: Cli) -> Result<u8, String> {
             };
             let report = validate::Validator::new(project, hub, limits, allow_legacy).run();
             let code = if report.ok { 0 } else { 1 };
-            emit(&report, pretty)?;
+            if brief {
+                brief::validate(&report);
+            } else {
+                emit(&report, pretty)?;
+            }
             Ok(code)
         }
         Commands::Inventory {
@@ -200,12 +239,24 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 .take(limit)
                 .map(|p| scope::display(p))
                 .collect();
-            emit(
-                &json!({"paths":paths,"total":total,"offset":offset,
-                "truncated":offset.saturating_add(limit)<total,
-                "problem_count":inventory.problems.len(),"problems":inventory.problems.iter().take(10).collect::<Vec<_>>()}),
-                pretty,
-            )?;
+            let truncated = offset.saturating_add(limit) < total;
+            if brief {
+                for path in &paths {
+                    println!("{path}");
+                }
+                if truncated {
+                    println!("[{} of {total} files shown; offset {offset}]", paths.len());
+                }
+                for error in inventory.problems.iter().take(10) {
+                    println!("! {error}");
+                }
+            } else {
+                emit(
+                    &json!({"paths":paths,"total":total,"offset":offset,"truncated":truncated,
+                    "problem_count":inventory.problems.len(),"problems":inventory.problems.iter().take(10).collect::<Vec<_>>()}),
+                    pretty,
+                )?;
+            }
             Ok(if inventory.problems.is_empty() { 0 } else { 1 })
         }
         Commands::Search {
@@ -215,20 +266,68 @@ fn execute(cli: Cli) -> Result<u8, String> {
             limit,
             max_line_chars,
         } => {
-            if query.trim().is_empty() || query.chars().count() > 1000 {
-                return Err("query must contain 1 to 1000 characters".into());
-            }
+            validate_queries(&query)?;
             bounded(limit, 1000, "limit")?;
             bounded(max_line_chars, 8000, "max-line-chars")?;
-            let result = retrieve::search(
+            if query.len() > 1
+                && query
+                    .len()
+                    .saturating_mul(limit)
+                    .saturating_mul(max_line_chars)
+                    > 1_000_000
+            {
+                return Err(
+                    "batch output budget too high; lower --limit or --max-line-chars".into(),
+                );
+            }
+            let project = scope.project(Path::new("docs"))?;
+            let results =
+                retrieve::search_many(&project, &query, case_sensitive, limit, max_line_chars);
+            let code = if results.iter().all(|(_, r)| r.problem_count == 0) {
+                0
+            } else {
+                1
+            };
+            if brief {
+                brief::search(&results);
+            } else if results.len() == 1 {
+                emit(&results[0].1, pretty)?;
+            } else {
+                let groups: Vec<_> = results
+                    .iter()
+                    .map(|(query, result)| json!({"query":query,"result":result}))
+                    .collect();
+                emit(&json!({"groups":groups}), pretty)?;
+            }
+            Ok(code)
+        }
+        Commands::Find {
+            scope,
+            query,
+            limit,
+            max_chars,
+            max_files,
+        } => {
+            validate_queries(&query)?;
+            bounded(limit, 10, "limit")?;
+            bounded(max_chars, 8000, "max-chars")?;
+            bounded(max_files, 20_000, "max-files")?;
+            if query.len().saturating_mul(limit).saturating_mul(max_chars) > 100_000 {
+                return Err("find output budget too high; lower --limit or --max-chars".into());
+            }
+            let result = find::find(
                 &scope.project(Path::new("docs"))?,
                 &query,
-                case_sensitive,
                 limit,
-                max_line_chars,
+                max_chars,
+                max_files,
             );
-            let code = if result.problem_count == 0 { 0 } else { 1 };
-            emit(&result, pretty)?;
+            let code = if result.incomplete { 1 } else { 0 };
+            if brief {
+                brief::find(&result);
+            } else {
+                emit(&result, pretty)?;
+            }
             Ok(code)
         }
         Commands::Headings {
@@ -242,17 +341,38 @@ fn execute(cli: Cli) -> Result<u8, String> {
             let project = Project::new(&root, &[], &[])?;
             let headings = retrieve::headings(&project, &file)?;
             let total = headings.len();
-            emit(
-                &json!({"path":scope::display(&file),"headings":headings.into_iter().skip(offset).take(limit).collect::<Vec<_>>(),
-                "total":total,"offset":offset,"truncated":offset.saturating_add(limit)<total}),
-                pretty,
-            )?;
+            let truncated = offset.saturating_add(limit) < total;
+            let shown: Vec<_> = headings.into_iter().skip(offset).take(limit).collect();
+            if brief {
+                for h in &shown {
+                    println!(
+                        "{}:{}-{} #{} {}",
+                        scope::display(&file),
+                        h.line,
+                        h.end_line,
+                        h.anchor,
+                        h.title
+                    );
+                }
+                if truncated {
+                    println!(
+                        "[{} of {total} headings shown; offset {offset}]",
+                        shown.len()
+                    );
+                }
+            } else {
+                emit(
+                    &json!({"path":scope::display(&file),"headings":shown,"total":total,"offset":offset,"truncated":truncated}),
+                    pretty,
+                )?;
+            }
             Ok(0)
         }
         Commands::Section {
             root,
             file,
             anchor,
+            heading,
             start_line,
             max_lines,
             max_chars,
@@ -261,15 +381,20 @@ fn execute(cli: Cli) -> Result<u8, String> {
             bounded(max_chars, 100_000, "max-chars")?;
             let file = scope::relative(&file)?;
             let project = Project::new(&root, &[], &[])?;
-            let result = retrieve::section(
+            let result = retrieve::section_selected(
                 &project,
                 &file,
                 anchor.as_deref(),
+                heading.as_deref(),
                 start_line,
                 max_lines,
                 max_chars,
             )?;
-            emit(&result, pretty)?;
+            if brief {
+                brief::section(&result);
+            } else {
+                emit(&result, pretty)?;
+            }
             Ok(0)
         }
         Commands::Bench {

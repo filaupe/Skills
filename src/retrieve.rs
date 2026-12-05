@@ -28,21 +28,55 @@ pub fn search(
     limit: usize,
     max_chars: usize,
 ) -> SearchResult {
+    search_many(
+        project,
+        &[query.to_owned()],
+        case_sensitive,
+        limit,
+        max_chars,
+    )
+    .pop()
+    .expect("one query")
+    .1
+}
+
+/// Search all literal queries with one inventory and one read of each document.
+pub fn search_many(
+    project: &Project,
+    queries: &[String],
+    case_sensitive: bool,
+    limit: usize,
+    max_chars: usize,
+) -> Vec<(String, SearchResult)> {
     let inventory = project.inventory(false);
     let mut problems = inventory.problems;
-    let needle = if case_sensitive {
-        query.to_owned()
-    } else {
-        query.to_lowercase()
-    };
-    let mut result = SearchResult {
-        hits: Vec::new(),
-        files_read: 0,
-        total_matches: 0,
-        truncated: false,
-        problem_count: 0,
-        problems: vec![],
-    };
+    let needles: Vec<String> = queries
+        .iter()
+        .map(|q| {
+            if case_sensitive {
+                q.clone()
+            } else {
+                q.to_lowercase()
+            }
+        })
+        .collect();
+    let mut results: Vec<_> = queries
+        .iter()
+        .map(|query| {
+            (
+                query.clone(),
+                SearchResult {
+                    hits: Vec::new(),
+                    files_read: 0,
+                    total_matches: 0,
+                    truncated: false,
+                    problem_count: 0,
+                    problems: Vec::new(),
+                },
+            )
+        })
+        .collect();
+    let mut files_read = 0;
     for path in inventory.paths {
         let text = match project.read(&path) {
             Ok(s) => s,
@@ -51,14 +85,17 @@ pub fn search(
                 continue;
             }
         };
-        result.files_read += 1;
+        files_read += 1;
         for (i, line) in text.lines().enumerate() {
-            let matched = if case_sensitive {
-                line.contains(&needle)
+            let normalized = if case_sensitive {
+                std::borrow::Cow::Borrowed(line)
             } else {
-                line.to_lowercase().contains(&needle)
+                std::borrow::Cow::Owned(line.to_lowercase())
             };
-            if matched {
+            for (needle, (_, result)) in needles.iter().zip(results.iter_mut()) {
+                if !normalized.contains(needle.as_str()) {
+                    continue;
+                }
                 result.total_matches += 1;
                 if result.hits.len() < limit {
                     let (value, clipped) = scope::clip(line, max_chars);
@@ -75,9 +112,14 @@ pub fn search(
             }
         }
     }
-    result.problem_count = problems.len();
-    result.problems = problems.into_iter().take(10).collect();
-    result
+    let problem_count = problems.len();
+    problems.truncate(10);
+    for (_, result) in &mut results {
+        result.files_read = files_read;
+        result.problem_count = problem_count;
+        result.problems = problems.clone();
+    }
+    results
 }
 
 #[derive(Debug, Serialize)]
@@ -100,19 +142,55 @@ pub fn section(
     max_lines: usize,
     max_chars: usize,
 ) -> Result<Section, String> {
+    section_selected(project, path, anchor, None, start, max_lines, max_chars)
+}
+
+pub fn section_selected(
+    project: &Project,
+    path: &Path,
+    anchor: Option<&str>,
+    title: Option<&str>,
+    start: Option<usize>,
+    max_lines: usize,
+    max_chars: usize,
+) -> Result<Section, String> {
     if !scope::markdown(path) {
         return Err("section requires a Markdown file".into());
     }
     let text = project.read(path)?;
     let lines: Vec<_> = text.lines().collect();
-    let (first, last) = if let Some(anchor) = anchor {
+    let (first, last) = if anchor.is_some() || title.is_some() {
         let doc = markdown::parse(&text);
-        let wanted = anchor.trim_start_matches('#');
-        let heading = doc
-            .headings
-            .iter()
-            .find(|h| h.anchor == wanted)
-            .ok_or_else(|| format!("heading not found: {wanted}"))?;
+        let heading = if let Some(anchor) = anchor {
+            let wanted = anchor.trim_start_matches('#');
+            doc.headings
+                .iter()
+                .find(|h| h.anchor == wanted)
+                .ok_or_else(|| format!("heading not found: {wanted}"))?
+        } else {
+            let wanted = crate::find::normalize(title.unwrap_or_default());
+            if wanted.is_empty() {
+                return Err("heading title must not be empty".into());
+            }
+            let exact: Vec<_> = doc
+                .headings
+                .iter()
+                .filter(|h| crate::find::normalize(&h.title) == wanted)
+                .collect();
+            let matches = if exact.is_empty() {
+                doc.headings
+                    .iter()
+                    .filter(|h| crate::find::normalize(&h.title).contains(&wanted))
+                    .collect()
+            } else {
+                exact
+            };
+            match matches.as_slice() {
+                [heading] => *heading,
+                [] => return Err(format!("heading not found: {wanted}")),
+                _ => return Err(format!("ambiguous heading: {wanted}; use --anchor")),
+            }
+        };
         (heading.line, heading.end_line)
     } else {
         (1, lines.len())
@@ -122,14 +200,14 @@ pub fn section(
         return Err("start line is outside the selected section".into());
     }
     let mut output = String::new();
+    let mut used = 0usize;
     let mut end = start.saturating_sub(1);
     let mut clipped = false;
     let max_end = last.min(start.saturating_add(max_lines - 1));
     if start <= max_end {
         for n in start..=max_end {
             let line = lines[n - 1];
-            let used = output.chars().count();
-            let separator = usize::from(!output.is_empty());
+            let separator = usize::from(n > start);
             let remaining = max_chars.saturating_sub(used + separator);
             if remaining == 0 {
                 break;
@@ -142,6 +220,7 @@ pub fn section(
                 output.push('\n');
             }
             output.push_str(value);
+            used += value.chars().count() + separator;
             end = n;
             if partial {
                 clipped = true;

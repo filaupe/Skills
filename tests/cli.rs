@@ -382,3 +382,197 @@ fn benchmark_small_and_large() {
         }
     }
 }
+
+#[test]
+fn batch_literal_search_and_brief() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(r, "docs/auth.md", "# Auth\n\nSession alpha-42.\n");
+    put(r, "docs/payments.md", "# Payment\n\nRetry beta-19.\n");
+    let out = run(r, "search", &["--query", "alpha-42", "--query", "beta-19"]);
+    assert!(out.status.success());
+    let value = data(&out);
+    assert_eq!(value["groups"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        value["groups"][0]["result"]["hits"][0]["path"],
+        "docs/auth.md"
+    );
+    assert_eq!(
+        value["groups"][1]["result"]["hits"][0]["path"],
+        "docs/payments.md"
+    );
+    let brief = run(r, "search", &["--brief", "--query", "alpha-42"]);
+    let body = String::from_utf8(brief.stdout).unwrap();
+    assert!(brief.status.success());
+    assert!(body.contains("docs/auth.md:3: Session alpha-42."));
+    assert!(!body.contains("files_read"));
+}
+
+#[test]
+fn ranked_retrieval_uses_index_hint_and_document_evidence() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(
+            &[
+                (
+                    "Revogação emergencial de credenciais",
+                    "sessions.md#procedimento",
+                ),
+                ("Cobrança", "billing.md"),
+            ],
+            Some(2),
+        ),
+    );
+    put(r, "docs/sessions.md", "# Sessions\n\n## Procedimento\n\nCódigo vigente: SEC-913.\n\n## Histórico\n\nCódigo antigo: SEC-000.\n");
+    put(
+        r,
+        "docs/billing.md",
+        "# Billing\n\nUnrelated code BILL-1.\n",
+    );
+    let out = run(
+        r,
+        "find",
+        &[
+            "--query",
+            "revogacao emergencial de credenciais",
+            "--limit",
+            "1",
+            "--max-chars",
+            "300",
+        ],
+    );
+    assert!(out.status.success(), "{:?}", data(&out));
+    let value = data(&out);
+    let hit = &value["groups"][0]["hits"][0];
+    assert_eq!(hit["path"], "docs/sessions.md");
+    assert!(hit["text"].as_str().unwrap().contains("SEC-913"));
+    assert!(!hit["text"].as_str().unwrap().contains("SEC-000"));
+    assert_eq!(hit["index_hint"], true);
+}
+
+#[test]
+fn ranked_batch_without_index_and_bounded_output() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/a.md",
+        "# Alpha\n\n## Limites\n\nLimite de autenticação: 71.\n",
+    );
+    put(
+        r,
+        "docs/b.md",
+        "# Beta\n\n## Pagamentos\n\nConciliação de pagamentos: 82.\n",
+    );
+    put(
+        r,
+        "docs/_archive/old.md",
+        "# Conciliação de pagamentos\n\nDo not read ARCHIVE-SECRET.\n",
+    );
+    let out = run(
+        r,
+        "find",
+        &[
+            "--query",
+            "limite de autenticacao",
+            "--query",
+            "conciliacao de pagamentos",
+            "--limit",
+            "1",
+            "--max-chars",
+            "200",
+        ],
+    );
+    assert!(out.status.success(), "{:?}", data(&out));
+    let value = data(&out);
+    assert_eq!(value["groups"][0]["hits"][0]["path"], "docs/a.md");
+    assert!(value["groups"][0]["hits"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("71"));
+    assert_eq!(value["groups"][1]["hits"][0]["path"], "docs/b.md");
+    assert!(value["groups"][1]["hits"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("82"));
+    assert_eq!(value["files_read"], 2);
+    let out = run(r, "find", &["--query", "pagamentos", "--max-files", "1"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(data(&out)["incomplete"], true);
+}
+
+#[test]
+fn heading_title_is_accent_insensitive_and_rejects_ambiguity() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/a.md",
+        "# Ops\n\n## Escalonamento noturno\n\nAT-42.\n\n## Escalonamento diurno\n\nAT-43.\n",
+    );
+    let out = run(
+        r,
+        "section",
+        &[
+            "--file",
+            "docs/a.md",
+            "--heading",
+            "ESCALONAMENTO NOTURNO",
+            "--brief",
+        ],
+    );
+    assert!(out.status.success());
+    let body = String::from_utf8(out.stdout).unwrap();
+    assert!(body.contains("AT-42"));
+    assert!(!body.contains("AT-43"));
+    let out = run(
+        r,
+        "section",
+        &["--file", "docs/a.md", "--heading", "escalonamento"],
+    );
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn brief_validation_keeps_diagnostics() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(r, "docs/README.md", index(&[("A", "missing.md")], Some(2)));
+    let out = run(r, "validate", &["--brief"]);
+    assert_eq!(out.status.code(), Some(1));
+    let body = String::from_utf8(out.stdout).unwrap();
+    assert!(body.contains("ERROR"));
+    assert!(body.contains("missing.md"));
+    assert!(body.contains("FAIL"));
+}
+
+#[test]
+fn find_does_not_return_child_index_as_document_evidence() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(&[("Rotinas", "area/README.md")], Some(2)),
+    );
+    put(
+        r,
+        "docs/area/README.md",
+        index(&[("Rotinas", "a.md#rotinas")], None),
+    );
+    put(
+        r,
+        "docs/area/a.md",
+        "# Runbook\n\n## Rotinas\n\nID: OP-7.\n",
+    );
+    let out = run(r, "find", &["--query", "rotinas", "--limit", "2"]);
+    assert!(out.status.success(), "{:?}", data(&out));
+    let result = data(&out);
+    let hits = result["groups"][0]["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["path"], "docs/area/a.md");
+    assert!(hits[0]["text"].as_str().unwrap().contains("OP-7"));
+}

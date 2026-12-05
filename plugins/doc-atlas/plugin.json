@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "doc-atlas",
-  "version": "0.3.0",
-  "description": "Recupere contexto documental, audite, organize e mantenha a documentação de projetos com índices adaptativos.",
+  "version": "0.4.0",
+  "description": "Recupere respostas em documentação local, encontre seções e audite índices com um núcleo Rust offline, organize e mantenha documentos.",
   "license": "Unlicense",
   "keywords": [
     "documentation",

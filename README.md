@@ -4,7 +4,7 @@ Marketplace de plugins e skills para agentes de IA no Codex.
 
 | Plugin | Versão | Descrição |
 | --- | --- | --- |
-| [DocAtlas](plugins/doc-atlas/skills/doc-atlas/SKILL.md) | 0.3.0 | Engenharia de contexto documental com núcleo Rust nativo, recuperação progressiva, organização adaptativa e manutenção incremental. |
+| [DocAtlas](plugins/doc-atlas/skills/doc-atlas/SKILL.md) | 0.4.0 | Engenharia de contexto documental com núcleo Rust nativo, recuperação progressiva, organização adaptativa e manutenção incremental. |
 
 ## Instalação no Codex
 
@@ -41,7 +41,7 @@ Não é necessário instalar Rust, Python, Node.js ou baixar executáveis separa
 
 Use a skill `$doc-atlas` quando pertinente. O schema 2 preserva estruturas existentes, possui hub adaptativo, não gera owner/status e não exige front matter em documentos comuns.
 
-O executável Rust oferece `inventory`, `search`, `headings`, `section`, `validate` e `bench`. O núcleo é somente leitura para operações em projetos, funciona offline e retorna JSON compacto. Veja [instruções do núcleo nativo](plugins/doc-atlas/skills/doc-atlas/references/nativo.md).
+O executável Rust oferece `find`, `inventory`, `search`, `headings`, `section`, `validate` e `bench`. A versão 0.4 prioriza o núcleo nativo na recuperação documental: `find` ranqueia trechos por assunto e pistas dos índices, `search` aceita consultas literais em lote, `section --heading` localiza seções pelo título e `--brief` fornece saída textual concisa. O núcleo é somente leitura, offline e mantém JSON como saída padrão. O ranking é lexical e não garante a resposta correta; confirme as evidências. Veja [instruções do núcleo nativo](plugins/doc-atlas/skills/doc-atlas/references/nativo.md).
 
 ## Desenvolvimento (não necessário para instalar)
 
