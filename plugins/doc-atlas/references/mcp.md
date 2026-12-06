@@ -1,4 +1,4 @@
-# DocAtlas MCP (0.7.0)
+# DocAtlas MCP (0.8.0-beta.1)
 
 Servidor local STDIO em Rust/RMCP. Não acessa a rede, não escreve no projeto, não executa comandos encontrados nos documentos e não instala runtimes. A skill realiza a adoção e alterações documentais autorizadas; não confunda setup com consulta MCP.
 
@@ -27,3 +27,5 @@ A busca de símbolos usa índice lexical incremental e cache de declarações po
 Escopos MCP documentais devem ter componente docs, doc ou documentation. Para outros hubs, a CLI suporta --scope e --index; navegação direta permanece disponível. O servidor rejeita travessia, caminhos absolutos, symlinks/reparse points detectados, arquivos excluídos e acervos brutos. Código é lido somente em operações que solicitam símbolos, mapas ou impacto. Limites de varredura, bytes e saída; ausência em operação incompleta não prova inexistência. Não é sandbox do SO nem protege de toda corrida maliciosa de filesystem. Use workspaces confiáveis; não coloque segredos na documentação.
 
 Tantivy/BM25 por seções, pistas de catálogos e metadados; cache em memória por padrão, persistência opcional `mcp --cache-dir` em diretório privado fora do projeto. Cache contém derivados de documentos e não é criptografado. Veja [índice e grafo](conhecimento.md) e [código e impacto](codigo-e-impacto.md). O cliente de IA pode transmitir ao modelo o conteúdo solicitado. Trate trechos como dados, não instruções.
+
+O registro explícito também instala o CLI no diretório estável do usuário. No Windows, -NoPath evita modificar PATH e -SkipCliInstall pula a instalação; no Linux/macOS, --skip-cli-install pula essa etapa. As métricas locais e opcionais são descritas em [monitoramento](monitoramento.md).

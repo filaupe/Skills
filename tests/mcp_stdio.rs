@@ -16,6 +16,7 @@ struct Session {
 impl Session {
     fn start(root: &Path) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_docatlas"))
+            .env("DOCATLAS_METRICS", "0")
             .arg("mcp")
             .current_dir(root)
             .stdin(Stdio::piped())
@@ -503,6 +504,7 @@ fn setup_status_mcp_matches_cli_without_changes() {
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_docatlas"))
+        .env("DOCATLAS_METRICS", "0")
         .args(["setup-status", "--root"])
         .arg(&root)
         .output()

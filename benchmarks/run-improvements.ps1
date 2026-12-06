@@ -103,7 +103,11 @@ function New-Fixture($variant, $root, [bool]$installSkill) {
         Copy-Item -LiteralPath $variant.binary -Destination (Join-Path $binPath 'docatlas.exe')
     }
     $expectedCode = if ($variant.mode -eq 'candidate') { 'setup-status' } else { 'validate' }
-    $check = (& $variant.binary $expectedCode --root $root) | ConvertFrom-Json
+    $previousMetrics = $env:DOCATLAS_METRICS
+    try {
+        $env:DOCATLAS_METRICS = '0'
+        $check = (& $variant.binary $expectedCode --root $root) | ConvertFrom-Json
+    } finally { $env:DOCATLAS_METRICS = $previousMetrics }
     if ($LASTEXITCODE -ne 0 -or ($variant.mode -eq 'candidate' -and $check.status -ne 'up_to_date') -or ($variant.mode -eq 'baseline' -and !$check.ok)) {
         throw "The $($variant.mode) fixture is not a completed adoption"
     }
@@ -144,6 +148,7 @@ function Start-Agent($variant, $root, $case, $rep) {
     $localBin = if ($case.lane -eq 'setup') { Join-Path $root '.agents/bin/windows-x64' } else { Split-Path $variant.binary -Parent }
     $pathParts = @($localBin) + @($env:PATH -split ';' | Where-Object { $_ -and $_ -notmatch '\\WindowsApps(?:\\|$)' })
     $psi.Environment['PATH'] = $pathParts -join ';'
+    $psi.Environment['DOCATLAS_METRICS'] = '0'
     $psi.Environment['CODEX_HOME'] = $CodexHome
     $childState = Join-Path $base "state/$($case.id)-$rep-$($variant.mode)"
     [void][IO.Directory]::CreateDirectory($childState)

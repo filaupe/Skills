@@ -30,8 +30,15 @@ trap 'rm -rf -- "$tmp"' EXIT HUP INT TERM
 cp "$source" "$tmp/docatlas"
 chmod 755 "$tmp/docatlas"
 test "$(hash "$tmp/docatlas")" = "$expected"
-"$tmp/docatlas" --version
+actual_version=$("$tmp/docatlas" --version)
+expected_version=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*$/\1/p' "$root/plugin.json")
+test "$actual_version" = "docatlas $expected_version" || { echo 'Packaged CLI version does not match plugin manifest; build the current release first' >&2; exit 1; }
+printf '%s\n' "$actual_version"
 printf '%s\n' "$expected" > "$tmp/marker"
 mv -f "$tmp/docatlas" "$dest"
 mv -f "$tmp/marker" "$marker"
-printf 'CLI installed at %s. PATH unchanged; use the absolute path or configure PATH explicitly.\n' "$dest"
+printf 'CLI installed at %s.\n' "$dest"
+case ":$PATH:" in
+    *":$bindir:"*) printf 'CLI directory is already in PATH.\n' ;;
+    *) printf 'PATH unchanged; add %s to your shell PATH or use the absolute path.\n' "$bindir" ;;
+esac

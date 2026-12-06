@@ -53,6 +53,8 @@ Generated from the locked Cargo dependency graph. Includes target-specific and b
 | either | 1.19.0 | MIT OR Apache-2.0 | [LICENSE-APACHE](either-1.19.0/LICENSE-APACHE), [LICENSE-MIT](either-1.19.0/LICENSE-MIT) |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT | [LICENSE-APACHE](equivalent-1.0.3/LICENSE-APACHE), [LICENSE-MIT](equivalent-1.0.3/LICENSE-MIT) |
 | errno | 0.3.15 | MIT OR Apache-2.0 | [LICENSE-APACHE](errno-0.3.15/LICENSE-APACHE), [LICENSE-MIT](errno-0.3.15/LICENSE-MIT) |
+| fallible-iterator | 0.3.0 | MIT/Apache-2.0 | [LICENSE-APACHE](fallible-iterator-0.3.0/LICENSE-APACHE), [LICENSE-MIT](fallible-iterator-0.3.0/LICENSE-MIT) |
+| fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 | [LICENSE-APACHE](fallible-streaming-iterator-0.1.9/LICENSE-APACHE), [LICENSE-MIT](fallible-streaming-iterator-0.1.9/LICENSE-MIT) |
 | fastdivide | 0.4.2 | zlib-acknowledgement OR MIT | [LICENSE.txt](fastdivide-0.4.2/LICENSE.txt) |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | [LICENSE-APACHE](fastrand-2.5.0/LICENSE-APACHE), [LICENSE-MIT](fastrand-2.5.0/LICENSE-MIT) |
 | find-msvc-tools | 0.1.17 | MIT OR Apache-2.0 | [LICENSE-APACHE](find-msvc-tools-0.1.17/LICENSE-APACHE), [LICENSE-MIT](find-msvc-tools-0.1.17/LICENSE-MIT) |
@@ -76,6 +78,7 @@ Generated from the locked Cargo dependency graph. Includes target-specific and b
 | globset | 0.4.22 | Unlicense OR MIT | [COPYING](globset-0.4.22/COPYING), [LICENSE-MIT](globset-0.4.22/LICENSE-MIT), [UNLICENSE](globset-0.4.22/UNLICENSE) |
 | hashbrown | 0.15.5 | MIT OR Apache-2.0 | [LICENSE-APACHE](hashbrown-0.15.5/LICENSE-APACHE), [LICENSE-MIT](hashbrown-0.15.5/LICENSE-MIT) |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | [LICENSE-APACHE](hashbrown-0.17.2/LICENSE-APACHE), [LICENSE-MIT](hashbrown-0.17.2/LICENSE-MIT) |
+| hashlink | 0.10.0 | MIT OR Apache-2.0 | [LICENSE-APACHE](hashlink-0.10.0/LICENSE-APACHE), [LICENSE-MIT](hashlink-0.10.0/LICENSE-MIT) |
 | heck | 0.5.0 | MIT OR Apache-2.0 | [LICENSE-APACHE](heck-0.5.0/LICENSE-APACHE), [LICENSE-MIT](heck-0.5.0/LICENSE-MIT) |
 | htmlescape | 0.3.1 | Apache-2.0 / MIT / MPL-2.0 | [declaration](htmlescape-0.3.1/DECLARATION.txt) |
 | hyperloglogplus | 0.4.1 | MIT | [LICENSE](hyperloglogplus-0.4.1/LICENSE) |
@@ -91,6 +94,7 @@ Generated from the locked Cargo dependency graph. Includes target-specific and b
 | levenshtein_automata | 0.2.1 | MIT | [LICENSE](levenshtein_automata-0.2.1/LICENSE) |
 | libc | 0.2.191 | MIT OR Apache-2.0 | [LICENSE-APACHE](libc-0.2.191/LICENSE-APACHE), [LICENSE-MIT](libc-0.2.191/LICENSE-MIT) |
 | libm | 0.2.16 | MIT | [LICENSE.txt](libm-0.2.16/LICENSE.txt) |
+| libsqlite3-sys | 0.35.0 | MIT | [LICENSE](libsqlite3-sys-0.35.0/LICENSE) |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [COPYRIGHT](linux-raw-sys-0.12.1/COPYRIGHT), [LICENSE-APACHE](linux-raw-sys-0.12.1/LICENSE-APACHE), [LICENSE-Apache-2.0_WITH_LLVM-exception](linux-raw-sys-0.12.1/LICENSE-Apache-2.0_WITH_LLVM-exception), [LICENSE-MIT](linux-raw-sys-0.12.1/LICENSE-MIT) |
 | log | 0.4.35 | MIT OR Apache-2.0 | [LICENSE-APACHE](log-0.4.35/LICENSE-APACHE), [LICENSE-MIT](log-0.4.35/LICENSE-MIT) |
 | lru | 0.12.5 | MIT | [LICENSE](lru-0.12.5/LICENSE) |
@@ -110,12 +114,14 @@ Generated from the locked Cargo dependency graph. Includes target-specific and b
 | pastey | 0.2.3 | MIT OR Apache-2.0 | [LICENSE-APACHE](pastey-0.2.3/LICENSE-APACHE), [LICENSE-MIT](pastey-0.2.3/LICENSE-MIT) |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | [LICENSE-APACHE](percent-encoding-2.3.2/LICENSE-APACHE), [LICENSE-MIT](percent-encoding-2.3.2/LICENSE-MIT) |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | [LICENSE-APACHE](pin-project-lite-0.2.19/LICENSE-APACHE), [LICENSE-MIT](pin-project-lite-0.2.19/LICENSE-MIT) |
+| pkg-config | 0.3.34 | MIT OR Apache-2.0 | [LICENSE-APACHE](pkg-config-0.3.34/LICENSE-APACHE), [LICENSE-MIT](pkg-config-0.3.34/LICENSE-MIT) |
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 | [LICENSE-Apache](powerfmt-0.2.1/LICENSE-Apache), [LICENSE-MIT](powerfmt-0.2.1/LICENSE-MIT) |
 | ppv-lite86 | 0.2.21 | MIT OR Apache-2.0 | [LICENSE-APACHE](ppv-lite86-0.2.21/LICENSE-APACHE), [LICENSE-MIT](ppv-lite86-0.2.21/LICENSE-MIT) |
 | prettyplease | 0.3.0 | MIT OR Apache-2.0 | [LICENSE-APACHE](prettyplease-0.3.0/LICENSE-APACHE), [LICENSE-MIT](prettyplease-0.3.0/LICENSE-MIT) |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | [LICENSE-APACHE](proc-macro2-1.0.107/LICENSE-APACHE), [LICENSE-MIT](proc-macro2-1.0.107/LICENSE-MIT) |
 | pulldown-cmark | 0.13.6 | MIT | [LICENSE](pulldown-cmark-0.13.6/LICENSE) |
 | quote | 1.0.47 | MIT OR Apache-2.0 | [LICENSE-APACHE](quote-1.0.47/LICENSE-APACHE), [LICENSE-MIT](quote-1.0.47/LICENSE-MIT) |
+| r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | [declaration](r-efi-6.0.0/DECLARATION.txt), [AUTHORS](r-efi-6.0.0/AUTHORS) |
 | rand | 0.8.8 | MIT OR Apache-2.0 | [COPYRIGHT](rand-0.8.8/COPYRIGHT), [LICENSE-APACHE](rand-0.8.8/LICENSE-APACHE), [LICENSE-MIT](rand-0.8.8/LICENSE-MIT) |
 | rand_chacha | 0.3.1 | MIT OR Apache-2.0 | [COPYRIGHT](rand_chacha-0.3.1/COPYRIGHT), [LICENSE-APACHE](rand_chacha-0.3.1/LICENSE-APACHE), [LICENSE-MIT](rand_chacha-0.3.1/LICENSE-MIT) |
 | rand_core | 0.6.4 | MIT OR Apache-2.0 | [COPYRIGHT](rand_core-0.6.4/COPYRIGHT), [LICENSE-APACHE](rand_core-0.6.4/LICENSE-APACHE), [LICENSE-MIT](rand_core-0.6.4/LICENSE-MIT) |
@@ -124,14 +130,14 @@ Generated from the locked Cargo dependency graph. Includes target-specific and b
 | rayon-core | 1.13.0 | MIT OR Apache-2.0 | [LICENSE-APACHE](rayon-core-1.13.0/LICENSE-APACHE), [LICENSE-MIT](rayon-core-1.13.0/LICENSE-MIT) |
 | ref-cast | 1.0.27 | MIT OR Apache-2.0 | [LICENSE-APACHE](ref-cast-1.0.27/LICENSE-APACHE), [LICENSE-MIT](ref-cast-1.0.27/LICENSE-MIT) |
 | ref-cast-impl | 1.0.27 | MIT OR Apache-2.0 | [LICENSE-APACHE](ref-cast-impl-1.0.27/LICENSE-APACHE), [LICENSE-MIT](ref-cast-impl-1.0.27/LICENSE-MIT) |
-| r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | [declaration](r-efi-6.0.0/DECLARATION.txt), [AUTHORS](r-efi-6.0.0/AUTHORS) |
 | regex | 1.13.2 | MIT OR Apache-2.0 | [LICENSE-APACHE](regex-1.13.2/LICENSE-APACHE), [LICENSE-MIT](regex-1.13.2/LICENSE-MIT) |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 | [LICENSE-APACHE](regex-automata-0.4.19/LICENSE-APACHE), [LICENSE-MIT](regex-automata-0.4.19/LICENSE-MIT) |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | [LICENSE-APACHE](regex-syntax-0.8.12/LICENSE-APACHE), [LICENSE-MIT](regex-syntax-0.8.12/LICENSE-MIT) |
 | rmcp | 3.1.3 | Apache-2.0 | [LICENSE](rmcp-3.1.3/LICENSE) |
+| rusqlite | 0.37.0 | MIT | [LICENSE](rusqlite-0.37.0/LICENSE) |
+| rust-stemmers | 1.2.0 | MIT/BSD-3-Clause | [LICENSE](rust-stemmers-1.2.0/LICENSE) |
 | rustc-hash | 2.1.4 | Apache-2.0 OR MIT | [LICENSE-APACHE](rustc-hash-2.1.4/LICENSE-APACHE), [LICENSE-MIT](rustc-hash-2.1.4/LICENSE-MIT) |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [COPYRIGHT](rustix-1.1.6/COPYRIGHT), [LICENSE-APACHE](rustix-1.1.6/LICENSE-APACHE), [LICENSE-Apache-2.0_WITH_LLVM-exception](rustix-1.1.6/LICENSE-Apache-2.0_WITH_LLVM-exception), [LICENSE-MIT](rustix-1.1.6/LICENSE-MIT) |
-| rust-stemmers | 1.2.0 | MIT/BSD-3-Clause | [LICENSE](rust-stemmers-1.2.0/LICENSE) |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 | [LICENSE-APACHE](rustversion-1.0.23/LICENSE-APACHE), [LICENSE-MIT](rustversion-1.0.23/LICENSE-MIT) |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | [LICENSE-APACHE](ryu-1.0.23/LICENSE-APACHE), [LICENSE-BOOST](ryu-1.0.23/LICENSE-BOOST) |
 | same-file | 1.0.6 | Unlicense/MIT | [COPYING](same-file-1.0.6/COPYING), [LICENSE-MIT](same-file-1.0.6/LICENSE-MIT), [UNLICENSE](same-file-1.0.6/UNLICENSE) |
@@ -185,9 +191,10 @@ Generated from the locked Cargo dependency graph. Includes target-specific and b
 | unicase | 2.10.0 | MIT OR Apache-2.0 | [LICENSE-APACHE](unicase-2.10.0/LICENSE-APACHE), [LICENSE-MIT](unicase-2.10.0/LICENSE-MIT) |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | [LICENSE-APACHE](unicode-ident-1.0.27/LICENSE-APACHE), [LICENSE-MIT](unicode-ident-1.0.27/LICENSE-MIT), [LICENSE-UNICODE](unicode-ident-1.0.27/LICENSE-UNICODE) |
 | unsafe-libyaml | 0.2.11 | MIT | [LICENSE-MIT](unsafe-libyaml-0.2.11/LICENSE-MIT) |
-| utf8parse | 0.2.2 | Apache-2.0 OR MIT | [LICENSE-APACHE](utf8parse-0.2.2/LICENSE-APACHE), [LICENSE-MIT](utf8parse-0.2.2/LICENSE-MIT) |
 | utf8-ranges | 1.0.5 | Unlicense/MIT | [COPYING](utf8-ranges-1.0.5/COPYING), [LICENSE-MIT](utf8-ranges-1.0.5/LICENSE-MIT), [UNLICENSE](utf8-ranges-1.0.5/UNLICENSE) |
+| utf8parse | 0.2.2 | Apache-2.0 OR MIT | [LICENSE-APACHE](utf8parse-0.2.2/LICENSE-APACHE), [LICENSE-MIT](utf8parse-0.2.2/LICENSE-MIT) |
 | uuid | 1.29.3 | Apache-2.0 OR MIT | [LICENSE-APACHE](uuid-1.29.3/LICENSE-APACHE), [LICENSE-MIT](uuid-1.29.3/LICENSE-MIT) |
+| vcpkg | 0.2.15 | MIT/Apache-2.0 | [LICENSE-APACHE](vcpkg-0.2.15/LICENSE-APACHE), [LICENSE-MIT](vcpkg-0.2.15/LICENSE-MIT) |
 | version_check | 0.9.5 | MIT/Apache-2.0 | [LICENSE-APACHE](version_check-0.9.5/LICENSE-APACHE), [LICENSE-MIT](version_check-0.9.5/LICENSE-MIT) |
 | walkdir | 2.5.1 | Unlicense/MIT | [COPYING](walkdir-2.5.1/COPYING), [LICENSE-MIT](walkdir-2.5.1/LICENSE-MIT), [UNLICENSE](walkdir-2.5.1/UNLICENSE) |
 | wasi | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [LICENSE-APACHE](wasi-0.11.1+wasi-snapshot-preview1/LICENSE-APACHE), [LICENSE-Apache-2.0_WITH_LLVM-exception](wasi-0.11.1+wasi-snapshot-preview1/LICENSE-Apache-2.0_WITH_LLVM-exception), [LICENSE-MIT](wasi-0.11.1+wasi-snapshot-preview1/LICENSE-MIT) |
@@ -199,14 +206,6 @@ Generated from the locked Cargo dependency graph. Includes target-specific and b
 | winapi-i686-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | [LICENSE-APACHE](winapi-i686-pc-windows-gnu-0.4.0/LICENSE-APACHE), [LICENSE-MIT](winapi-i686-pc-windows-gnu-0.4.0/LICENSE-MIT) |
 | winapi-util | 0.1.11 | Unlicense OR MIT | [COPYING](winapi-util-0.1.11/COPYING), [LICENSE-MIT](winapi-util-0.1.11/LICENSE-MIT), [UNLICENSE](winapi-util-0.1.11/UNLICENSE) |
 | winapi-x86_64-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | [LICENSE-APACHE](winapi-x86_64-pc-windows-gnu-0.4.0/LICENSE-APACHE), [LICENSE-MIT](winapi-x86_64-pc-windows-gnu-0.4.0/LICENSE-MIT) |
-| windows_aarch64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_aarch64_gnullvm-0.52.6/license-apache-2.0), [license-mit](windows_aarch64_gnullvm-0.52.6/license-mit) |
-| windows_aarch64_msvc | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_aarch64_msvc-0.52.6/license-apache-2.0), [license-mit](windows_aarch64_msvc-0.52.6/license-mit) |
-| windows_i686_gnu | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_i686_gnu-0.52.6/license-apache-2.0), [license-mit](windows_i686_gnu-0.52.6/license-mit) |
-| windows_i686_gnullvm | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_i686_gnullvm-0.52.6/license-apache-2.0), [license-mit](windows_i686_gnullvm-0.52.6/license-mit) |
-| windows_i686_msvc | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_i686_msvc-0.52.6/license-apache-2.0), [license-mit](windows_i686_msvc-0.52.6/license-mit) |
-| windows_x86_64_gnu | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_x86_64_gnu-0.52.6/license-apache-2.0), [license-mit](windows_x86_64_gnu-0.52.6/license-mit) |
-| windows_x86_64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_x86_64_gnullvm-0.52.6/license-apache-2.0), [license-mit](windows_x86_64_gnullvm-0.52.6/license-mit) |
-| windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_x86_64_msvc-0.52.6/license-apache-2.0), [license-mit](windows_x86_64_msvc-0.52.6/license-mit) |
 | windows-core | 0.62.2 | MIT OR Apache-2.0 | [license-apache-2.0](windows-core-0.62.2/license-apache-2.0), [license-mit](windows-core-0.62.2/license-mit) |
 | windows-implement | 0.60.2 | MIT OR Apache-2.0 | [license-apache-2.0](windows-implement-0.60.2/license-apache-2.0), [license-mit](windows-implement-0.60.2/license-mit) |
 | windows-interface | 0.59.3 | MIT OR Apache-2.0 | [license-apache-2.0](windows-interface-0.59.3/license-apache-2.0), [license-mit](windows-interface-0.59.3/license-mit) |
@@ -218,6 +217,14 @@ Generated from the locked Cargo dependency graph. Includes target-specific and b
 | windows-sys | 0.59.0 | MIT OR Apache-2.0 | [license-apache-2.0](windows-sys-0.59.0/license-apache-2.0), [license-mit](windows-sys-0.59.0/license-mit) |
 | windows-sys | 0.61.2 | MIT OR Apache-2.0 | [license-apache-2.0](windows-sys-0.61.2/license-apache-2.0), [license-mit](windows-sys-0.61.2/license-mit) |
 | windows-targets | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows-targets-0.52.6/license-apache-2.0), [license-mit](windows-targets-0.52.6/license-mit) |
+| windows_aarch64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_aarch64_gnullvm-0.52.6/license-apache-2.0), [license-mit](windows_aarch64_gnullvm-0.52.6/license-mit) |
+| windows_aarch64_msvc | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_aarch64_msvc-0.52.6/license-apache-2.0), [license-mit](windows_aarch64_msvc-0.52.6/license-mit) |
+| windows_i686_gnu | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_i686_gnu-0.52.6/license-apache-2.0), [license-mit](windows_i686_gnu-0.52.6/license-mit) |
+| windows_i686_gnullvm | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_i686_gnullvm-0.52.6/license-apache-2.0), [license-mit](windows_i686_gnullvm-0.52.6/license-mit) |
+| windows_i686_msvc | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_i686_msvc-0.52.6/license-apache-2.0), [license-mit](windows_i686_msvc-0.52.6/license-mit) |
+| windows_x86_64_gnu | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_x86_64_gnu-0.52.6/license-apache-2.0), [license-mit](windows_x86_64_gnu-0.52.6/license-mit) |
+| windows_x86_64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_x86_64_gnullvm-0.52.6/license-apache-2.0), [license-mit](windows_x86_64_gnullvm-0.52.6/license-mit) |
+| windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | [license-apache-2.0](windows_x86_64_msvc-0.52.6/license-apache-2.0), [license-mit](windows_x86_64_msvc-0.52.6/license-mit) |
 | zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | [LICENSE-APACHE](zerocopy-0.8.66/LICENSE-APACHE), [LICENSE-BSD](zerocopy-0.8.66/LICENSE-BSD), [LICENSE-MIT](zerocopy-0.8.66/LICENSE-MIT) |
 | zerocopy-derive | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | [LICENSE-APACHE](zerocopy-derive-0.8.66/LICENSE-APACHE), [LICENSE-BSD](zerocopy-derive-0.8.66/LICENSE-BSD), [LICENSE-MIT](zerocopy-derive-0.8.66/LICENSE-MIT) |
 | zmij | 1.0.23 | MIT | [LICENSE-MIT](zmij-1.0.23/LICENSE-MIT) |
@@ -244,3 +251,5 @@ Generated from the locked Cargo dependency graph. Includes target-specific and b
 
 - htmlescape-0.3.1 (Apache-2.0 / MIT / MPL-2.0)
 - r-efi-6.0.0 (MIT OR Apache-2.0 OR LGPL-2.1-or-later)
+
+SQLite is compiled from the source bundled in libsqlite3-sys. SQLite itself is dedicated to the public domain: https://www.sqlite.org/copyright.html .

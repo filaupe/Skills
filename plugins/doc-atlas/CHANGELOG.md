@@ -1,4 +1,8 @@
-# Em desenvolvimento
+# DocAtlas 0.8.0-beta.1 (candidate)
+
+- Local SQLite operational metrics, context reduction estimates, CLI stats/gain and selected Codex JSONL analysis.
+- User-local CLI installation and PATH integration on Windows; stable registration path, POSIX PATH guidance.
+- Resumable agent benchmarks; setup and MCP token targets still under validation.
 
 - `setup-status` somente leitura no CLI e MCP permite encerrar reexecuções sem alterações.
 - Guia v6 mais direto, recuperação conjunta de código e documentos e sinalização de evidência parcial.

@@ -11,10 +11,10 @@ fn safe(s: &str) -> String {
 pub fn search(results: &[(String, retrieve::SearchResult)]) {
     for (query, result) in results {
         if results.len() > 1 {
-            println!("? {}", safe(query));
+            metric_println!("? {}", safe(query));
         }
         for hit in &result.hits {
-            println!(
+            metric_println!(
                 "{}:{}: {}{}",
                 safe(&hit.path),
                 hit.line,
@@ -23,22 +23,22 @@ pub fn search(results: &[(String, retrieve::SearchResult)]) {
             );
         }
         if result.total_matches == 0 {
-            println!("No matches.");
+            metric_println!("No matches.");
         }
         if result.truncated {
-            println!(
+            metric_println!(
                 "[{} of {} matching lines shown; output limited]",
                 result.hits.len(),
                 result.total_matches
             );
         }
         if result.problem_count > 0 {
-            println!(
+            metric_println!(
                 "[{} read problems; search incomplete]",
                 result.problem_count
             );
             for p in &result.problems {
-                println!("! {}", safe(p));
+                metric_println!("! {}", safe(p));
             }
         }
     }
@@ -47,29 +47,29 @@ pub fn search(results: &[(String, retrieve::SearchResult)]) {
 pub fn find(result: &find::FindResult) {
     for group in &result.groups {
         if result.groups.len() > 1 {
-            println!("? {}", safe(&group.query));
+            metric_println!("? {}", safe(&group.query));
         }
         for hit in &group.hits {
-            println!("{}:{}-{}", safe(&hit.path), hit.start_line, hit.end_line);
+            metric_println!("{}:{}-{}", safe(&hit.path), hit.start_line, hit.end_line);
             if let Some(hint) = &hit.metadata_hint {
-                println!("[declared metadata match: {}]", safe(hint));
+                metric_println!("[declared metadata match: {}]", safe(hint));
             }
             if let Some(note) = &hit.match_note {
-                println!("[{}]", safe(note));
+                metric_println!("[{}]", safe(note));
             }
             if let Some(relation) = &hit.relation_hint {
-                println!("[related evidence: {}]", safe(relation));
+                metric_println!("[related evidence: {}]", safe(relation));
             }
-            println!("{}", safe(&hit.text));
+            metric_println!("{}", safe(&hit.text));
             if hit.truncated {
-                println!("[excerpt limited]");
+                metric_println!("[excerpt limited]");
             }
         }
         if group.hits.is_empty() {
-            println!("No ranked match; try a narrower term or direct search.");
+            metric_println!("No ranked match; try a narrower term or direct search.");
         }
         if group.candidates > group.hits.len() {
-            println!(
+            metric_println!(
                 "[{} of {} candidate files; verify relevance]",
                 group.hits.len(),
                 group.candidates
@@ -77,36 +77,36 @@ pub fn find(result: &find::FindResult) {
         }
     }
     if result.incomplete {
-        println!(
+        metric_println!(
             "[scan incomplete; {} read problems or scan budget reached]",
             result.problem_count
         );
         for p in &result.problems {
-            println!("! {}", safe(p));
+            metric_println!("! {}", safe(p));
         }
     }
 }
 
 pub fn section(result: &retrieve::Section) {
-    println!(
+    metric_println!(
         "{}:{}-{}",
         safe(&result.path),
         result.start_line,
         result.end_line
     );
-    println!("{}", safe(&result.text));
+    metric_println!("{}", safe(&result.text));
     if result.truncated {
         if let Some(next) = result.next_line {
-            println!("[excerpt limited; next line {next}]");
+            metric_println!("[excerpt limited; next line {next}]");
         } else {
-            println!("[excerpt limited]");
+            metric_println!("[excerpt limited]");
         }
     }
 }
 
 pub fn validate(report: &validate::Report) {
     for issue in &report.errors {
-        println!(
+        metric_println!(
             "ERROR [{}{}] {}{}: {}",
             safe(&issue.code),
             issue
@@ -120,7 +120,7 @@ pub fn validate(report: &validate::Report) {
         );
     }
     for issue in &report.warnings {
-        println!(
+        metric_println!(
             "WARN [{}{}] {}{}: {}",
             safe(&issue.code),
             issue
@@ -134,22 +134,26 @@ pub fn validate(report: &validate::Report) {
         );
     }
     if let Some(delta) = &report.comparison {
-        println!(
+        metric_println!(
             "Errors vs baseline: {} preexisting, {} introduced, {} resolved",
-            delta.errors.preexisting, delta.errors.introduced, delta.errors.resolved
+            delta.errors.preexisting,
+            delta.errors.introduced,
+            delta.errors.resolved
         );
-        println!(
+        metric_println!(
             "Warnings vs baseline: {} preexisting, {} introduced, {} resolved",
-            delta.warnings.preexisting, delta.warnings.introduced, delta.warnings.resolved
+            delta.warnings.preexisting,
+            delta.warnings.introduced,
+            delta.warnings.resolved
         );
     }
     if report.metrics.archived_in_place > 0 {
-        println!(
+        metric_println!(
             "{} historical files retained in place",
             report.metrics.archived_in_place
         );
     }
-    println!(
+    metric_println!(
         "{}: {} errors, {} warnings; {} documents, {} indexes{}",
         if report.ok { "OK" } else { "FAIL" },
         report.error_count,

@@ -1,7 +1,8 @@
 # Explicit user-local CLI installation. Never run automatically from setup.
 [CmdletBinding()]
-param([string]$BinDir=(Join-Path $env:LOCALAPPDATA 'DocAtlas/bin'),[switch]$AddToPath)
+param([string]$BinDir=(Join-Path $env:LOCALAPPDATA 'DocAtlas/bin'),[switch]$AddToPath,[switch]$NoPath)
 $ErrorActionPreference='Stop'
+if($AddToPath -and $NoPath){throw 'Specify only one of -AddToPath or -NoPath'}
 $root=Split-Path $PSScriptRoot -Parent
 $arch=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
 if($arch -notin @('x64','arm64')){throw 'Unsupported architecture'}
@@ -41,6 +42,8 @@ try{
  [IO.File]::Copy($source,$tmp,$false)
  if((Get-FileHash -LiteralPath $tmp).Hash -ne $expected){throw 'Copy integrity check failed'}
  $version=& $tmp --version
+ $expectedVersion=(Get-Content -LiteralPath (Join-Path $root "plugin.json") -Raw | ConvertFrom-Json).version
+ if($version -ne "docatlas $expectedVersion"){throw "Packaged CLI version does not match plugin manifest; build the current release first"}
  if($LASTEXITCODE -ne 0 -or $version -notmatch '^docatlas \d+\.\d+\.\d+'){throw 'Binary version check failed'}
  [IO.File]::WriteAllText($tmpMarker,(@{owner='DocAtlas';sha256=$expected;version=$version}|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
  if(Test-Path -LiteralPath $dest){[IO.File]::Replace($tmp,$dest,$backup)}
@@ -57,7 +60,7 @@ try{
 }finally{
  foreach($p in @($tmp,$tmpMarker,$backup,$markerBackup)){if(Test-Path -LiteralPath $p){Remove-Item -LiteralPath $p -Force}}
 }
-if($AddToPath){
+if(!$NoPath){
  $old=[Environment]::GetEnvironmentVariable('Path','User')
  $present=@($old -split ';'|Where-Object {$_ -and $_.TrimEnd('\','/') -ieq $dir.TrimEnd('\','/')})
  if(!$present.Count){
@@ -67,5 +70,5 @@ if($AddToPath){
  if(!(@($env:Path -split ';'|Where-Object {$_ -and $_.TrimEnd('\','/') -ieq $dir.TrimEnd('\','/')})).Count){$env:Path=$dir+';'+$env:Path}
 }
 Write-Output "$version available at $dest"
-if($AddToPath){Write-Output 'User PATH updated if needed. Open a new terminal/Codex session.'}
-else{Write-Output 'PATH unchanged. Use the absolute executable path or explicitly pass -AddToPath.'}
+if(!$NoPath){Write-Output 'User PATH updated if needed. Open a new terminal/Codex session.'}
+else{Write-Output 'PATH unchanged. Use the absolute executable path.'}

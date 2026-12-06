@@ -13,7 +13,7 @@ Use o caminho absoluto real com `&` no PowerShell ou entre aspas no Unix. `--roo
 
 ## Acesso direto ao executável (opcional)
 
-Execute `scripts/install-cli.ps1` da instalação do plugin; `-AddToPath` inclui a pasta estável do usuário no PATH, somente quando solicitado. Sem esse parâmetro, use o caminho absoluto impresso. No Linux/macOS, execute `sh scripts/install-cli.sh` da instalação; destino padrão `~/.local/bin`, sem editar configurações do shell. Os scripts validam SHA-256 e recusam substituir executáveis não gerenciados. Reexecute após cada atualização. A adoção não instala o CLI nem altera o PATH.
+Execute `scripts/install-cli.ps1` da instalação do plugin; `-AddToPath` inclui a pasta estável do usuário no PATH, por padrão na invocação explícita do instalador; use -NoPath para manter o PATH intacto. No Linux/macOS, execute `sh scripts/install-cli.sh` da instalação; destino padrão `~/.local/bin`, sem editar configurações do shell. Os scripts validam SHA-256 e recusam substituir executáveis não gerenciados. Reexecute após cada atualização. A adoção não instala o CLI nem altera o PATH.
 
 ## CLI
 
@@ -42,3 +42,7 @@ Use [preflight econômico](setup-economico.md): `validate --summary` mostra apen
 `validate` retorna `diagnostic_schema`, `context`, `error_counts`, `warning_counts` e `metrics.archived_in_place`. Os códigos classificam achados mesmo quando a lista é truncada. Salve um relatório completo JSON UTF-8 com `--max-issues 10000` fora do repositório. Na comparação, use `validate --baseline <relatorio.json>` com o mesmo hub, escopos, exclusões, limites e modo `--allow-legacy`. Cada diagnóstico atual recebe `baseline_state`, e `comparison` informa introduzidos, preexistentes e resolvidos. Relatório incompleto ou contexto diferente é recusado. O código de saída continua refletindo erros atuais; baseline não isenta validação. O arquivo de baseline é parâmetro explícito do CLI, não do MCP.
 
 O catálogo opcional `_archive/index.md` com `archive_in_place: true` declara originais históricos preservados em caminhos existentes; veja [estrutura](estrutura.md). O núcleo exclui apenas as rotas válidas da busca canônica e da validação de conteúdo ativo; verifica o catálogo. `inventory` informa a contagem de originais in-place. A preparação/aplicação de alterações permanece a cargo do agente, conforme [transação](transacao.md).
+
+## Monitoramento
+
+Consulte [monitoramento local](monitoramento.md) para histórico de operações, cache, latência, estimativas de contexto e uso real em logs Codex selecionados. O CLI e MCP não modificam arquivos do projeto para registrar essas métricas.

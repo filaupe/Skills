@@ -28,6 +28,7 @@ fn index(rows: &[(&str, &str)], schema: Option<usize>) -> String {
 
 fn run(root: &Path, subcommand: &str, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_docatlas"))
+        .env("DOCATLAS_METRICS", "0")
         .arg(subcommand)
         .arg("--root")
         .arg(root)
@@ -361,6 +362,7 @@ fn symlink_is_never_followed() {
 fn benchmark_small_and_large() {
     for (a, t) in [("2", "2"), ("3", "15")] {
         let out = Command::new(env!("CARGO_BIN_EXE_docatlas"))
+            .env("DOCATLAS_METRICS", "0")
             .args(["bench", "--areas", a, "--topics", t, "--samples", "4"])
             .output()
             .unwrap();
@@ -1291,6 +1293,7 @@ fn ignored_archive_registry_does_not_hide_documents() {
 
 fn run_diagnostics(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_docatlas"))
+        .env("DOCATLAS_METRICS", "0")
         .arg("diagnostics")
         .args(args)
         .output()

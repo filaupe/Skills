@@ -4,12 +4,12 @@ Marketplace de plugins e skills para agentes de IA no Codex.
 
 | Plugin | Versão | Descrição |
 | --- | --- | --- |
-| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.7.0 | Adoção documental, migração e inteligência local de projetos. |
+| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.8.0-beta.1 (candidata) | Adoção documental, migração e inteligência local de projetos. |
 
 ## Instalação e atualização
 
 ```powershell
-codex plugin marketplace add filaupe/Skills --ref main
+codex plugin marketplace add filaupe/Skills --ref marketplace
 codex plugin add doc-atlas@filaupe-skills
 ```
 
@@ -20,25 +20,37 @@ codex plugin marketplace upgrade filaupe-skills
 codex plugin add doc-atlas@filaupe-skills
 ```
 
-Em um checkout local, use `codex plugin marketplace add .` no lugar do primeiro comando. A distribuição contém binários Windows, Linux e macOS (x64/ARM64); não exige Rust, Python, Node ou modelos de IA locais em tempo de uso.
+A branch marketplace recebe os seis binários compilados pelo workflow de release. A branch main contém o código-fonte e pode conter binários de uma versão anterior; compile antes de instalar uma candidata local. Os instaladores recusam binários com versão diferente do manifesto. Em um checkout local, use `codex plugin marketplace add .` no lugar do primeiro comando. A distribuição contém binários Windows, Linux e macOS (x64/ARM64); não exige Rust, Python, Node ou modelos de IA locais em tempo de uso.
 
-### Registro explícito do MCP
+### Instalação do CLI no PATH e registro do MCP
 
-Execute uma vez o script da instalação e repita após cada atualização:
+Execute uma vez o script da instalação (ajuste a versão ao pacote instalado) e repita após cada atualização. No Windows, ele copia o executável para %LOCALAPPDATA%/DocAtlas/bin, inclui o diretório no PATH do usuário e registra o MCP pelo caminho estável. Use -NoPath para não modificar o PATH ou -SkipCliInstall para registrar diretamente o pacote. Linux/macOS instalam em ~/.local/bin; se a pasta não estiver no PATH, o script imprime a instrução de exportação. O Codex não garante alteração do PATH global ao instalar apenas o plugin; não usamos hooks automáticos para isso.
 
 ```powershell
 $homeCodex = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
-$plugin = Join-Path $homeCodex 'plugins/cache/filaupe-skills/doc-atlas/0.7.0'
+$plugin = Join-Path $homeCodex 'plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.1'
 & (Join-Path $plugin 'scripts/register-mcp.ps1')
 ```
 
 Linux/macOS:
 
 ```sh
-sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.7.0/scripts/register-mcp.sh"
+sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.1/scripts/register-mcp.sh"
 ```
 
 O registro é independente da instalação da skill. Não fixe o cwd na pasta do plugin. Abra uma nova sessão no projeto. Não há hooks ou mudanças no AGENTS global. Use `codex mcp remove docatlas` para remover o servidor. Consulte [MCP](plugins/doc-atlas/references/mcp.md) e [perfil compacto opcional](plugins/doc-atlas/references/ativacao.md).
+
+## Monitoramento local
+
+```powershell
+docatlas gain
+docatlas stats --global
+docatlas stats --project --days 7
+docatlas stats --json
+docatlas stats --codex-log "C:/path/to/session.jsonl"
+```
+
+As chamadas CLI e MCP gravam somente dados numéricos e identificadores com hash salgado, no SQLite local. Não há envio de telemetria, nem leitura automática de históricos do Codex. A comparação `gain` é uma estimativa de contexto (bytes UTF-8 / 4), usando o tamanho integral dos arquivos selecionados como evidência; não mede economia causal de tokens do agente. Para medir tokens reais, forneça explicitamente um log JSONL. Consulte [monitoramento](plugins/doc-atlas/references/monitoramento.md).
 
 ## Uso: adote uma vez, consulte normalmente
 
@@ -74,7 +86,7 @@ O guia de adoção instala um protocolo obrigatório de primeira recuperação p
 
 Migração conduzida pelo agente com diagnóstico inicial, preparação em cópia isolada, validação e plano reversível. O protocolo no AGENTS.md pode ser instalado independentemente da conformidade documental. Catálogos de acervo opcionais permitem preservar originais históricos nos caminhos existentes. O núcleo Rust permanece somente leitura. Veja [transação](plugins/doc-atlas/references/transacao.md) e [estrutura](plugins/doc-atlas/references/estrutura.md).
 
-## Núcleo nativo 0.7.0
+## Núcleo nativo 0.8.0-beta.1
 
 - Busca BM25 por seções (Tantivy), aliases, referências ao código, relações e cache incremental; persistência opcional fora do projeto, controlada pelo host.
 - `project_context` reúne recuperação documental, descoberta de símbolos, mapas de arquivos, análise de impacto, auditoria e leitura de seções. Ferramentas anteriores permanecem disponíveis.

@@ -241,6 +241,7 @@ fn retrieve_docs(
             .search(&args.queries, limit, per_hit, related)?
             .result
     };
+    crate::metrics::find_result(&result);
     let status = if result.incomplete {
         format!(
             "[scan incomplete; {} read problems or budget reached]\n",
@@ -353,6 +354,9 @@ fn read_sections(root: &Path, args: ReadArgs) -> Result<String, String> {
             per_section,
         ) {
             Ok(result) => {
+                crate::metrics::group(result.text.is_empty());
+                crate::metrics::limited(result.truncated);
+                crate::metrics::evidence(&result.path);
                 let _ = writeln!(
                     out,
                     "{}:{}-{}\n{}",
@@ -366,6 +370,8 @@ fn read_sections(root: &Path, args: ReadArgs) -> Result<String, String> {
                 }
             }
             Err(e) => {
+                crate::metrics::group(true);
+                crate::metrics::limited(true);
                 let _ = writeln!(out, "{}: {}", scope::display(&path), clean(&e));
             }
         }
@@ -511,7 +517,10 @@ fn code_symbols(root: &Path, args: CodeArgs) -> Result<String, String> {
     let files = args.files.iter().map(PathBuf::from).collect::<Vec<_>>();
     let result = code::inspect(&project, &files, args.limit.unwrap_or(100))?;
     let mut out = String::new();
+    crate::metrics::group(result.files.is_empty());
+    crate::metrics::limited(result.incomplete);
     for file in result.files {
+        crate::metrics::evidence(&file.path);
         let _ = writeln!(out, "{} ({})", clean(&file.path), file.language);
         for s in file.symbols {
             let _ = writeln!(
@@ -720,6 +729,8 @@ fn project_context(
         }
     }
     let expanded = args.expand;
+    crate::metrics::refinement(expanded || !args.sections.is_empty());
+    crate::metrics::limited(inferred_limited);
     // One predictable entry point, with bounded output and no user-selected
     // search internals. Keep the legacy endpoints for precise/manual requests.
     // Compact default grows with the number of requested facts rather than
@@ -777,6 +788,7 @@ fn project_context(
         );
     }
     if source_requested && args.symbols.is_empty() && args.files.is_empty() {
+        crate::metrics::limited(true);
         out.push_str("[source evidence not searched; provide known identifiers in symbols or source paths in files]\n");
     }
     let weights = [
@@ -793,7 +805,10 @@ fn project_context(
     let mut append = |label: &str, result: Result<String, String>, portion: usize| {
         let body = match result {
             Ok(s) => s,
-            Err(e) => format!("[unavailable: {}]", clean(&e)),
+            Err(e) => {
+                crate::metrics::limited(true);
+                format!("[unavailable: {}]", clean(&e))
+            }
         };
         let group = format!("{label}\n{body}");
         out.push_str(&cap(group, portion.saturating_sub(1)));
@@ -857,6 +872,7 @@ fn project_context(
             let project = scope::Project::new(root, &source_scopes, &[])?;
             let report =
                 cache.locate_symbols(project, &args.symbols, if expanded { 3 } else { 1 })?;
+            crate::metrics::locate_result(&report);
             let mut body = String::new();
             let per_symbol = (portion.saturating_sub(80) / args.symbols.len()).max(48);
             for g in report.groups {
@@ -992,6 +1008,7 @@ impl Atlas {
                     args.index.as_deref(),
                     &args.scopes,
                 )?;
+                crate::metrics::setup_status(&value);
                 serde_json::to_string(&value).map_err(|e| e.to_string())
             }
             "project_context" => project_context(
@@ -1077,9 +1094,38 @@ impl ServerHandler for Atlas {
             .map_err(|_| ErrorData::internal_error("server shutting down", None))?;
         let name = request.name.to_string();
         let args = Value::Object(request.arguments.unwrap_or_default());
-        let answer = tokio::task::spawn_blocking(move || atlas.dispatch(&name, args))
-            .await
-            .map_err(|_| ErrorData::internal_error("documentation operation failed", None))?;
+        let answer = tokio::task::spawn_blocking(move || {
+            // Only fixed tool identifiers reach the usage database.
+            let operation = match name.as_str() {
+                "setup-status" => "setup-status",
+                "project_context" => "project_context",
+                "retrieve_docs" => "retrieve_docs",
+                "related_docs" => "related_docs",
+                "code_symbols" => "code_symbols",
+                "impact_docs" => "impact_docs",
+                "read_sections" => "read_sections",
+                "audit_docs" => "audit_docs",
+                _ => "unknown_tool",
+            };
+            let fingerprint = serde_json::to_vec(&args).unwrap_or_default();
+            crate::metrics::measure(
+                &atlas.root,
+                "mcp",
+                operation,
+                &fingerprint,
+                || {
+                    crate::metrics::refinement(name == "read_sections");
+                    let answer = atlas.dispatch(&name, args);
+                    if let Ok(text) = &answer {
+                        crate::metrics::output(text);
+                    }
+                    answer
+                },
+                Result::is_ok,
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("documentation operation failed", None))?;
         Ok(match answer {
             Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
             Err(error) => CallToolResult::error(vec![ContentBlock::text(cap(clean(&error), 1000))]),

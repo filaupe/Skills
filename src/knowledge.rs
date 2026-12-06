@@ -1425,9 +1425,12 @@ impl Cache {
             self.engine = None;
             self.engine = Some(Engine::with_cache(project, self.cache_dir.as_deref())?);
         }
-        if let Err(e) = self.engine.as_mut().expect("engine").refresh(max_files) {
-            self.engine = None;
-            return Err(e);
+        match self.engine.as_mut().expect("engine").refresh(max_files) {
+            Ok(stats) => crate::metrics::docs_index(&stats),
+            Err(e) => {
+                self.engine = None;
+                return Err(e);
+            }
         }
         Ok(self.engine.as_ref().expect("engine"))
     }

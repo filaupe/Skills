@@ -1,7 +1,16 @@
+macro_rules! metric_println {
+    ($($arg:tt)*) => {{
+        let line = format!($($arg)*);
+        crate::metrics::output(&line);
+        crate::metrics::output("\n");
+        println!("{}", line);
+    }};
+}
 mod archive;
 mod benchmark;
 mod brief;
 mod code;
+mod codex_usage;
 mod find;
 mod intent;
 mod knowledge;
@@ -10,6 +19,7 @@ mod lexicon;
 mod markdown;
 mod mcp;
 mod metadata;
+mod metrics;
 mod retrieve;
 mod scope;
 mod setup_review;
@@ -37,7 +47,7 @@ struct Cli {
         help = "Pretty-print JSON (default is compact JSON)"
     )]
     pretty: bool,
-    #[arg(long, global = true, hide = true)]
+    #[arg(long, global = true, help = "JSON output (also for stats/gain)")]
     json: bool,
     #[arg(long, global = true, conflicts_with_all = ["pretty", "json"], help = "Concise line-oriented output for agents")]
     brief: bool,
@@ -68,6 +78,10 @@ impl ScopeArgs {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
+    /// Show historical local usage, latency, cache and estimated context reduction.
+    Stats(metrics::StatsArgs),
+    /// Estimate context reduction against full evidence-file reads.
+    Gain(metrics::StatsArgs),
     /// Check DocAtlas adoption status without changing the project.
     SetupStatus {
         #[arg(long, default_value = ".")]
@@ -351,20 +365,32 @@ fn emit<T: Serialize>(value: &T, pretty: bool) -> Result<(), String> {
     } else {
         serde_json::to_string(value)
     };
-    println!("{}", value.map_err(|e| e.to_string())?);
+    metric_println!("{}", value.map_err(|e| e.to_string())?);
     Ok(())
 }
 
 fn execute(cli: Cli) -> Result<u8, String> {
     let pretty = cli.pretty;
     let brief = cli.brief;
+    let json = cli.json;
+    let gain = matches!(&cli.command, Commands::Gain(_));
     match cli.command {
+        Commands::Stats(args) | Commands::Gain(args) => {
+            let report = metrics::report(&args)?;
+            if json || pretty {
+                emit(&report, pretty)?;
+            } else {
+                metrics::print(&report, gain);
+            }
+            Ok(0)
+        }
         Commands::SetupStatus { root, index, scope } => {
             let report = if index.is_none() && scope.is_empty() {
                 setup_status::check(&root)?
             } else {
                 setup_status::check_scoped(&root, index.as_deref(), &scope)?
             };
+            metrics::setup_status(&report);
             emit(&report, pretty)?;
             Ok(0)
         }
@@ -468,16 +494,18 @@ fn execute(cli: Cli) -> Result<u8, String> {
             let truncated = offset.saturating_add(limit) < total;
             if brief {
                 for path in &paths {
-                    println!("{path}");
+                    metric_println!("{path}");
                 }
                 if truncated {
-                    println!("[{} of {total} files shown; offset {offset}]", paths.len());
+                    metric_println!("[{} of {total} files shown; offset {offset}]", paths.len());
                 }
                 if archived_total > 0 {
-                    println!("[{archived_total} explicitly archived files retained in place]");
+                    metric_println!(
+                        "[{archived_total} explicitly archived files retained in place]"
+                    );
                 }
                 for error in inventory.problems.iter().take(10) {
-                    println!("! {error}");
+                    metric_println!("! {error}");
                 }
             } else {
                 emit(
@@ -512,6 +540,13 @@ fn execute(cli: Cli) -> Result<u8, String> {
             let project = scope.project(Path::new("docs"))?;
             let results =
                 retrieve::search_many(&project, &query, case_sensitive, limit, max_line_chars);
+            for (_, result) in &results {
+                metrics::group(result.hits.is_empty());
+                metrics::limited(result.truncated || result.problem_count > 0);
+                for h in &result.hits {
+                    metrics::evidence(&h.path);
+                }
+            }
             let code = if results.iter().all(|(_, r)| r.problem_count == 0) {
                 0
             } else {
@@ -558,8 +593,10 @@ fn execute(cli: Cli) -> Result<u8, String> {
             let project = scope.project(Path::new("docs"))?;
             if indexed {
                 let mut engine = knowledge::Engine::with_cache(project, cache_dir.as_deref())?;
-                engine.refresh(max_files)?;
+                let stats = engine.refresh(max_files)?;
+                metrics::docs_index(&stats);
                 let result = engine.search(&query, limit, max_chars, related)?;
+                metrics::find_result(&result.result);
                 let code = if result.result.incomplete { 1 } else { 0 };
                 if brief {
                     brief::find(&result.result);
@@ -569,6 +606,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 return Ok(code);
             }
             let result = find::find(&project, &query, limit, max_chars, max_files);
+            metrics::find_result(&result);
             let code = if result.incomplete { 1 } else { 0 };
             if brief {
                 brief::find(&result);
@@ -580,24 +618,32 @@ fn execute(cli: Cli) -> Result<u8, String> {
         Commands::CodeSymbols { root, file, limit } => {
             let project = Project::new(&root, &[], &[])?;
             let report = code::inspect(&project, &file, limit)?;
+            metrics::group(report.files.is_empty());
+            metrics::limited(report.incomplete);
+            for f in &report.files {
+                metrics::evidence(&f.path);
+            }
             if brief {
                 for f in &report.files {
-                    println!("{} ({})", f.path, f.language);
+                    metric_println!("{} ({})", f.path, f.language);
                     for s in &f.symbols {
-                        println!(
+                        metric_println!(
                             "{}:{}-{} {}",
-                            s.kind, s.start_line, s.end_line, s.qualified_name
+                            s.kind,
+                            s.start_line,
+                            s.end_line,
+                            s.qualified_name
                         );
                     }
                     for i in &f.imports {
-                        println!("import:{} {}", i.line, i.syntax);
+                        metric_println!("import:{} {}", i.line, i.syntax);
                     }
                 }
                 for f in &report.unavailable {
-                    println!("[unavailable: {f}]");
+                    metric_println!("[unavailable: {f}]");
                 }
                 if report.incomplete {
-                    println!("[incomplete syntax analysis]");
+                    metric_println!("[incomplete syntax analysis]");
                 }
             } else {
                 emit(&report, pretty)?;
@@ -622,24 +668,26 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 changed
             };
             let mut engine = knowledge::Engine::with_cache(project, cache_dir.as_deref())?;
-            engine.refresh(2000)?;
+            metrics::docs_index(&engine.refresh(2000)?);
             let report = engine.impact(&changed, limit, depth)?;
             if brief {
-                println!(
+                metric_println!(
                     "{} potential documentation impacts (review required)",
                     report.total
                 );
                 for finding in &report.findings {
-                    println!("{}", finding.path);
+                    metric_println!("{}", finding.path);
                     for reason in &finding.reasons {
-                        println!(
+                        metric_println!(
                             "  {}: {} via {}",
-                            reason.relation, reason.changed, reason.via
+                            reason.relation,
+                            reason.changed,
+                            reason.via
                         );
                     }
                 }
                 if report.incomplete || report.truncated {
-                    println!("[incomplete or limited report]");
+                    metric_println!("[incomplete or limited report]");
                 }
             } else {
                 emit(&report, pretty)?;
@@ -654,11 +702,11 @@ fn execute(cli: Cli) -> Result<u8, String> {
         } => {
             bounded(limit, 100, "limit")?;
             let mut engine = knowledge::Engine::new(scope.project(Path::new("docs"))?)?;
-            engine.refresh(2000)?;
+            metrics::docs_index(&engine.refresh(2000)?);
             let result = engine.relations(&file, anchor.as_deref(), limit)?;
             if brief {
                 for edge in &result.relations {
-                    println!(
+                    metric_println!(
                         "{} --{}--> {}",
                         edge.from.label(),
                         edge.kind.name(),
@@ -666,7 +714,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
                     );
                 }
                 if result.truncated || result.incomplete {
-                    println!("[limited or incomplete graph]");
+                    metric_println!("[limited or incomplete graph]");
                 }
             } else {
                 emit(&result, pretty)?;
@@ -683,12 +731,14 @@ fn execute(cli: Cli) -> Result<u8, String> {
             let file = scope::relative(&file)?;
             let project = Project::new(&root, &[], &[])?;
             let headings = retrieve::headings(&project, &file)?;
+            metrics::group(headings.is_empty());
+            metrics::evidence(&scope::display(&file));
             let total = headings.len();
             let truncated = offset.saturating_add(limit) < total;
             let shown: Vec<_> = headings.into_iter().skip(offset).take(limit).collect();
             if brief {
                 for h in &shown {
-                    println!(
+                    metric_println!(
                         "{}:{}-{} #{} {}",
                         scope::display(&file),
                         h.line,
@@ -698,7 +748,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
                     );
                 }
                 if truncated {
-                    println!(
+                    metric_println!(
                         "[{} of {total} headings shown; offset {offset}]",
                         shown.len()
                     );
@@ -733,6 +783,9 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 max_lines,
                 max_chars,
             )?;
+            metrics::group(result.text.is_empty());
+            metrics::limited(result.truncated);
+            metrics::evidence(&result.path);
             if brief {
                 brief::section(&result);
             } else {
@@ -755,7 +808,9 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 code::SymbolIndex::new(Project::new(&root, &scope, &[])?, cache_dir.as_deref())?;
             let mut runs = Vec::new();
             for _ in 0..repeat {
-                runs.push(index.locate(&symbol, limit)?);
+                let run = index.locate(&symbol, limit)?;
+                metrics::locate_result(&run);
+                runs.push(run);
             }
             let incomplete = runs.iter().any(|r| r.incomplete);
             if repeat == 1 {
@@ -793,6 +848,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             });
             let text = mcp::run_context(&root, request, cache_dir)?;
             if brief {
+                metrics::output(&text);
                 print!("{text}");
             } else {
                 emit(&json!({"text":text}), pretty)?;
@@ -832,7 +888,43 @@ fn execute(cli: Cli) -> Result<u8, String> {
 }
 
 fn main() -> ExitCode {
-    match execute(Cli::parse()) {
+    let cli = Cli::parse();
+    let tracked = match &cli.command {
+        Commands::SetupStatus { root, .. } => Some((root, "setup-status")),
+        Commands::Validate { scope, .. } => Some((&scope.root, "validate")),
+        Commands::CatalogInspect { root, .. } => Some((root, "catalog-inspect")),
+        Commands::Inventory { scope, .. } => Some((&scope.root, "inventory")),
+        Commands::Search { scope, .. } => Some((&scope.root, "search")),
+        Commands::Find { scope, .. } => Some((&scope.root, "find")),
+        Commands::CodeSymbols { root, .. } => Some((root, "code-symbols")),
+        Commands::Impact { scope, .. } => Some((&scope.root, "impact")),
+        Commands::Relations { scope, .. } => Some((&scope.root, "relations")),
+        Commands::Headings { root, .. } => Some((root, "headings")),
+        Commands::Section { root, .. } => Some((root, "section")),
+        Commands::LocateSymbols { root, .. } => Some((root, "locate-symbols")),
+        Commands::Context { root, .. } => Some((root, "project_context")),
+        _ => None,
+    }
+    .map(|(root, op)| (root.clone(), op));
+    let result = if let Some((root, op)) = tracked {
+        let mut request = Vec::new();
+        for arg in std::env::args_os().skip(1) {
+            let bytes = arg.as_encoded_bytes();
+            request.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+            request.extend_from_slice(bytes);
+        }
+        metrics::measure(
+            &root,
+            "cli",
+            op,
+            &request,
+            || execute(cli),
+            |r| matches!(r, Ok(0)),
+        )
+    } else {
+        execute(cli)
+    };
+    match result {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("{}", json!({"ok":false,"error":error}));
