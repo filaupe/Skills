@@ -1,4 +1,0 @@
-interface:
-  display_name: "DocAtlas"
-  short_description: "Adote e mantenha a inteligência do projeto"
-  default_prompt: "Use $doc-atlas para adotar ou atualizar este projeto: organize e migre a documentação para o schema atual e instale o guia de uso no AGENTS.md, preservando as instruções existentes."

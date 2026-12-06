@@ -14,7 +14,7 @@ $exe=if($cli.Source.EndsWith('.exe')){$cli.Source}else{
 if(!$exe -or !(Test-Path -LiteralPath $exe)){throw 'Native Codex CLI not found'}
 $base=Join-Path $env:TEMP ('docatlas-adoption-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($base)|Out-Null
-$skillSource=Join-Path $repo 'plugins/doc-atlas/skills/doc-atlas'
+$skillSource=Join-Path $repo 'plugins/doc-atlas'
 function Put($root,$name,$content){
   $f=Join-Path $root $name
   [IO.Directory]::CreateDirectory((Split-Path $f))|Out-Null
@@ -34,10 +34,10 @@ $new=Join-Path $base 'new'
 $legacy=Join-Path $base 'legacy'
 foreach($root in @($new,$legacy)){
   [IO.Directory]::CreateDirectory($root)|Out-Null
-  $skill=Join-Path $root '.agents/skills/doc-atlas'
-  [IO.Directory]::CreateDirectory($skill)|Out-Null
-  Copy-Item -LiteralPath (Join-Path $skillSource 'SKILL.md'),(Join-Path $skillSource 'references'),(Join-Path $skillSource 'agents') -Destination $skill -Recurse
-  $bd=Join-Path $skill 'bin/windows-x64';[IO.Directory]::CreateDirectory($bd)|Out-Null
+  $local=Join-Path $root '.agents'
+  [IO.Directory]::CreateDirectory($local)|Out-Null
+  Copy-Item -LiteralPath (Join-Path $skillSource 'skills'),(Join-Path $skillSource 'references') -Destination $local -Recurse
+  $bd=Join-Path $local 'bin/windows-x64';[IO.Directory]::CreateDirectory($bd)|Out-Null
   Copy-Item -LiteralPath $bin -Destination (Join-Path $bd 'docatlas.exe')
   Put $root 'src/SessionService.cs' ("public static class SessionService { public const int RetryLimit = 731; public static bool IsValid(string identity, bool valid) => !string.IsNullOrEmpty(identity) && valid; }"+[char]10)
   Put $root 'README.md' "# Session service$([char]10)$([char]10)SessionService accepts only nonempty identities with a valid session flag. The retry limit is 731.$([char]10)"
@@ -125,7 +125,7 @@ function CheckSetup($root,$initial){
   $close=([regex]::Matches($a,'<!-- /doc-atlas:agents -->')).Count
   [pscustomobject]@{root=(Split-Path $root -Leaf);schema2=($h -match '(?m)^documentation_schema:\s*2\s*$');guide=($markers -eq 1 -and $close -eq 1 -and $a.Contains('project_context') -and $a.Contains('changed') -and $a.Contains('audit_index') -and $a.Contains('(docs/README.md)'));preserved_unrelated=($a.StartsWith($prefix) -and $a.Contains($suffix));legacy_policy_absent=(!$a.Contains('- Escolha o assunto no índice e abra diretamente o documento ou seção pertinente.'));readme_link=$r.Contains('(docs/README.md)');source_unchanged=((Get-FileHash -LiteralPath (Join-Path $root 'src/SessionService.cs')).Hash -eq $initial['src/SessionService.cs']);canonical_unchanged=if($initial.Contains('docs/session.md')){(Test-Path -LiteralPath (Join-Path $root 'docs/session.md')) -and (Get-FileHash -LiteralPath (Join-Path $root 'docs/session.md')).Hash -eq $initial['docs/session.md']}else{$null};validator_exit=$vexit;validation_errors=if($validator){$validator.error_count}else{$null};validation_warnings=if($validator){$validator.warning_count}else{$null}}
 }
-$setupPrompt='Use $doc-atlas neste projeto.'
+$setupPrompt='Use $doc-atlas-setup neste projeto.'
 $setup=@(RunBatch @(@{root=$new;label='setup-new';prompt=$setupPrompt;sandbox='workspace-write'},@{root=$legacy;label='setup-legacy';prompt=$setupPrompt;sandbox='workspace-write'}))
 $checks=@((CheckSetup $new $before[$new]),(CheckSetup $legacy $before[$legacy]))
 'CHECKS '+($checks|ConvertTo-Json -Compress -Depth 5)

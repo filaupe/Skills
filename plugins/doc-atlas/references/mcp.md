@@ -1,4 +1,4 @@
-# DocAtlas MCP (0.6.0)
+# DocAtlas MCP (0.6.1)
 
 Servidor local STDIO em Rust/RMCP. Não acessa a rede, não escreve no projeto, não executa comandos encontrados nos documentos e não instala runtimes. A skill realiza a adoção e alterações documentais autorizadas; não confunda setup com consulta MCP.
 

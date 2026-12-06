@@ -42,7 +42,7 @@ try {
         if (!($status -match ("^" + $platform + "\truntime\tpassed$"))) { throw "Runtime test missing: $platform" }
     }
     $platforms = @("windows-x64","windows-arm64","linux-x64","linux-arm64","macos-x64","macos-arm64")
-    $bin = Join-Path $repo "plugins/doc-atlas/skills/doc-atlas/bin"
+    $bin = Join-Path $repo "plugins/doc-atlas/bin"
     foreach ($platform in $platforms) {
         $exe = if ($platform.StartsWith("windows-")) { "docatlas.exe" } else { "docatlas" }
         $source = if ($platform -eq "windows-x64") { $native } else { Join-Path $out "$platform/$exe" }
@@ -59,7 +59,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $bin "SHA256SUMS"),(($lines -join [char]10) + [char]10),[Text.UTF8Encoding]::new($false))
     if ($StageUnixExecutables) {
         foreach ($platform in @("linux-x64","linux-arm64","macos-x64","macos-arm64")) {
-            Invoke-Checked "git" @("add","--chmod=+x","--","plugins/doc-atlas/skills/doc-atlas/bin/$platform/docatlas")
+            Invoke-Checked "git" @("add","--chmod=+x","--","plugins/doc-atlas/bin/$platform/docatlas")
         }
     }
     $status

@@ -115,7 +115,7 @@ jobs:
           else
             git switch -c release-snapshot "$GITHUB_SHA"
           fi
-          bin="plugins/doc-atlas/skills/doc-atlas/bin"
+          bin="plugins/doc-atlas/bin"
           rm -rf "$bin"
           mkdir -p "$bin"
           for platform in windows-x64 windows-arm64 linux-x64 linux-arm64 macos-x64 macos-arm64; do
@@ -127,7 +127,7 @@ jobs:
             cp "$source" "$bin/$platform/$exe"
             chmod 755 "$bin/$platform/$exe"
           done
-          (cd "$bin"; find . -type f -name 'docatlas*' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          (cd "$bin"; find . -type f -name 'docatlas*' -printf '%P\0' | sort -z | xargs -0 sha256sum > SHA256SUMS)
           printf 'source_commit=%s\n' "$GITHUB_SHA" > "$bin/BUILD-SOURCE.txt"
           git add -f "$bin"
           git archive --format=zip --output="$RUNNER_TEMP/docatlas-marketplace.zip" "$(git write-tree)"

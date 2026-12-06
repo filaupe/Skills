@@ -1,0 +1,4 @@
+interface:
+  display_name: "DocAtlas Maintain"
+  short_description: "Manter documentação de forma incremental"
+  default_prompt: "Use $doc-atlas-maintain para atualizar somente a documentação e os índices afetados pelas mudanças atuais."

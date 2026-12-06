@@ -5,9 +5,10 @@ $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
 $u=[Text.UTF8Encoding]::new($false)
 $ch=if($env:CODEX_HOME){$env:CODEX_HOME}else{Join-Path $env:USERPROFILE '.codex'}
-$version='0.6.0'
-$installedSkill=Join-Path $ch ('plugins/cache/filaupe-skills/doc-atlas/'+$version+'/skills/doc-atlas')
-$skill=if($Installed){$installedSkill}else{Join-Path $repo 'plugins/doc-atlas/skills/doc-atlas'}
+$version=(Get-Content -Raw -Encoding UTF8 (Join-Path $repo 'plugins/doc-atlas/.codex-plugin/plugin.json')|ConvertFrom-Json).version
+$installedSkill=Join-Path $ch ('plugins/cache/filaupe-skills/doc-atlas/'+$version)
+$skill=if($Installed){$installedSkill}else{Join-Path $repo 'plugins/doc-atlas'}
+if(!(Test-Path -LiteralPath (Join-Path $skill 'skills/doc-atlas-setup/SKILL.md'))){throw 'Three-skill distribution is required. Use the candidate checkout and -Binary, or install the corresponding new release.'}
 $bin=if($Binary){(Resolve-Path -LiteralPath $Binary).Path}elseif($Installed){Join-Path $installedSkill 'bin/windows-x64/docatlas.exe'}else{Join-Path $repo 'target/x86_64-pc-windows-msvc/release/docatlas.exe'}
 if((& $bin --version) -ne ('docatlas '+$version)){throw 'Wrong binary version'}
 $cli=Get-Command codex
@@ -68,8 +69,8 @@ if($start -lt 0 -or $end -lt 0){throw 'Published guide missing'}
 $oldGuide=$oldReference.Substring($start,$end-$start+'<!-- /doc-atlas:agents -->'.Length)
 Put $adopted 'AGENTS.md' ($policy+[char]10+$oldGuide+[char]10)
 if(!$Installed){
- $local=Join-Path $adopted '.agents/skills/doc-atlas';[IO.Directory]::CreateDirectory($local)|Out-Null
- Copy-Item -LiteralPath (Join-Path $skill 'SKILL.md'),(Join-Path $skill 'references'),(Join-Path $skill 'agents') -Destination $local -Recurse
+ $local=Join-Path $adopted '.agents';[IO.Directory]::CreateDirectory($local)|Out-Null
+ Copy-Item -LiteralPath (Join-Path $skill 'skills'),(Join-Path $skill 'references') -Destination $local -Recurse
  $bd=Join-Path $local 'bin/windows-x64';[IO.Directory]::CreateDirectory($bd)|Out-Null
  Copy-Item -LiteralPath $bin -Destination (Join-Path $bd 'docatlas.exe')
 }
@@ -167,7 +168,7 @@ function RunBatch($task,$modes){
   }
  }finally{foreach($job in $jobs){Stop-Job $job -ErrorAction SilentlyContinue;Remove-Job $job -Force -ErrorAction SilentlyContinue}}
 }
-$setupTask=@{id='adoption';prompt='Use $doc-atlas para adotar ou atualizar este projeto.';expected=@()}
+$setupTask=@{id='adoption';prompt='Use $doc-atlas-setup para adotar ou atualizar este projeto.';expected=@()}
 $setup=@(RunBatch $setupTask @('setup'))
 $after=HashMap $adopted
 $guide=[IO.File]::ReadAllText((Join-Path $adopted 'AGENTS.md'))
@@ -188,7 +189,7 @@ $cases=@(
  @{id='known';prompt='Leia somente src/SessionService.cs e informe o valor de RetryLimit.';expected=@('731','src/SessionService.cs')}
 )
 if($checks.guide_count -eq 1 -and $checks.guide_version4 -and $checks.guide_mandatory -and $checks.guide_fallback -and $checks.guide_exceptions -and $checks.guide_uses_mcp -and $checks.guide_has_hub -and $checks.source_unchanged -and $valExit -eq 0 -and !($setup|Where-Object quota_error)){
- $repeat=@(RunBatch @{id='repeat-adoption';prompt='Use $doc-atlas neste projeto.';expected=@()} @('repeat'))
+ $repeat=@(RunBatch @{id='repeat-adoption';prompt='Use $doc-atlas-setup neste projeto.';expected=@()} @('repeat'))
  $repeatUnchanged=(($after|ConvertTo-Json -Compress) -eq ((HashMap $adopted)|ConvertTo-Json -Compress))
  Write-Host ('REPEAT_UNCHANGED '+$repeatUnchanged)
  Copy-Item -LiteralPath $adopted -Destination $organized -Recurse

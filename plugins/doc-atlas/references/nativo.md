@@ -1,8 +1,8 @@
 # Núcleo nativo
 
-Use somente o executável empacotado com a skill. Nenhum download ou runtime extra é necessário. Escolha a plataforma e arquitetura reais do ambiente:
+Use o executável empacotado no diretório compartilhado bin/ da raiz do plugin. A partir do diretório de qualquer uma das três skills, o caminho é ../../bin/. Nenhum download ou runtime extra é necessário. Escolha a plataforma e arquitetura reais do ambiente:
 
-| Plataforma | Caminho relativo à skill |
+| Plataforma | Caminho relativo à raiz do plugin |
 | --- | --- |
 | Windows x64 | `bin/windows-x64/docatlas.exe` |
 | Windows ARM64 | `bin/windows-arm64/docatlas.exe` |

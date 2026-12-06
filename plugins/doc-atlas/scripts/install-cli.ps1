@@ -6,7 +6,7 @@ $root=Split-Path $PSScriptRoot -Parent
 $arch=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
 if($arch -notin @('x64','arm64')){throw 'Unsupported architecture'}
 $relative="windows-$arch/docatlas.exe"
-$package=Join-Path $root 'skills/doc-atlas/bin'
+$package=Join-Path $root 'bin'
 $source=Join-Path $package $relative
 $line=@(Get-Content -LiteralPath (Join-Path $package 'SHA256SUMS')|Where-Object {$_ -match ('^[a-fA-F0-9]{64}\s+'+[regex]::Escape($relative)+'$')})
 if($line.Count -ne 1){throw 'Packaged checksum missing or ambiguous'}

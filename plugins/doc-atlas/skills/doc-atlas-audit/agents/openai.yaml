@@ -1,0 +1,4 @@
+interface:
+  display_name: "DocAtlas Audit"
+  short_description: "Auditar documentação sem modificar arquivos"
+  default_prompt: "Use $doc-atlas-audit para verificar cobertura, links, índices e consistência da documentação sem modificar arquivos."

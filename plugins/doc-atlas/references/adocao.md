@@ -1,6 +1,6 @@
 # Adoção e atualização da DocAtlas
 
-Configure o projeto uma vez para que próximas sessões encontrem e mantenham contexto usando o AGENTS.md, sem precisar repetir a invocação da skill. Este fluxo exige pedido de adoção/organização/migração ou invocação explícita sem tarefa mais restrita. Consultas e auditorias somente leitura não escrevem.
+Configure o projeto uma vez para que próximas sessões encontrem e mantenham contexto usando o AGENTS.md, sem precisar repetir a invocação da skill. Este fluxo exige pedido de adoção/organização/migração ou invocação explícita de $doc-atlas-setup sem tarefa mais restrita. Consultas e auditorias somente leitura não escrevem.
 
 ## 1. Preflight
 

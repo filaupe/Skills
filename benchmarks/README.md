@@ -54,3 +54,8 @@ The published Windows x64 binary was tested before marketplace installation; the
 The recurring benchmark compares seven neutral prompts in each of three modes: control (already indexed corpus, plugin disabled), adopted (actual persistent guide, default MCP exposure), and direct (same adopted corpus, compact eager MCP exposure). The data are synthetic, not a representative production workload. Setup cost is separate. The release evaluation used gpt-6-luna, low effort, fresh ephemeral sessions and shared prompt cache; one adopted mixed case failed. No MCP/native retrieval occurred in the recurring sessions. Total tokens increased in both enabled modes, so the release does not establish recurring token savings. The native engine's speed and successful adoption are separate findings.
 
 Reproduce with run-release-evaluation.ps1 -Installed after registration, or pass -Binary to test an equivalent candidate before installation. The script publishes only aggregate/marker data; raw JSONL stays in the temporary fixture directory.
+
+
+## Skills separadas (0.6.1)
+
+Os runners ativos `run-adoption.ps1` e `run-protocol-evaluation.ps1` usam `$doc-atlas-setup` e o layout compartilhado. Para avaliar a candidata local, passe `-Binary target/release/docatlas.exe`. Os runners históricos de versões 0.3–0.6.0 (incluindo as antigas matrizes de ativação) preservam seus nomes de skill, caminhos e condições de reprodução; execute-os no checkout e instalação da versão correspondente, não como testes da nova estrutura. Não copie resultados de projetos privados para este repositório.

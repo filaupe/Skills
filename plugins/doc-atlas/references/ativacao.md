@@ -15,7 +15,7 @@ Acrescente esses campos à tabela existente, sem substituir `command`, `args` ou
 
 ## Integração por projeto
 
-A adoção explícita da skill cria/organiza ou migra a documentação e instala/atualiza o guia persistente no AGENTS.md, conforme [adoção](adocao.md). Essa etapa é obrigatória durante setup/migração, não um ajuste opcional posterior. Limite a escrita ao projeto solicitado; consulta, auditoria e descoberta automática não escrevem instruções. O guia exige primeira recuperação pela DocAtlas nas tarefas pertinentes, com fallback limitado MCP → CLI → índice e exceções para leituras triviais ou contexto suficiente. A invocação inicial instala a política; sessões seguintes não dependem de descobrir a skill.
+A adoção explícita com $doc-atlas-setup cria/organiza ou migra a documentação e instala/atualiza o guia persistente no AGENTS.md, conforme [adoção](adocao.md). Essa etapa é obrigatória durante setup/migração, não um ajuste opcional posterior. Limite a escrita ao projeto solicitado; consulta, auditoria e descoberta automática não escrevem instruções. O guia exige primeira recuperação pela DocAtlas nas tarefas pertinentes, com fallback limitado MCP → CLI → índice e exceções para leituras triviais ou contexto suficiente. A invocação inicial instala a política; sessões seguintes não dependem de descobrir a skill.
 
 Para avaliar uso normal, execute primeiro a adoção e teste o cumprimento do guia em novas sessões. Classifique primeira recuperação DocAtlas, fallback legítimo, descumprimento e uso indevido nas exceções. Compare tarefas de mesma dificuldade e mesmos fatos, com organização equivalente e sem o protocolo no controle. Não contabilize uma resposta incorreta como economia. Separe custo único de setup de eficiência recorrente.
 
