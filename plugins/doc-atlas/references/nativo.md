@@ -13,7 +13,7 @@ Use o caminho absoluto real com `&` no PowerShell ou entre aspas no Unix. `--roo
 
 ## Acesso direto ao executável (opcional)
 
-Execute `scripts/install-cli.ps1` da instalação do plugin; `-AddToPath` inclui a pasta estável do usuário no PATH, por padrão na invocação explícita do instalador; use -NoPath para manter o PATH intacto. No Linux/macOS, execute `sh scripts/install-cli.sh` da instalação; destino padrão `~/.local/bin`, sem editar configurações do shell. Os scripts validam SHA-256 e recusam substituir executáveis não gerenciados. Reexecute após cada atualização. A adoção não instala o CLI nem altera o PATH.
+Execute `scripts/install-cli.ps1` da instalação do plugin; `-AddToPath` inclui a pasta estável do usuário no PATH, por padrão na invocação explícita do instalador; use -NoPath para manter o PATH intacto. No Linux/macOS, execute `sh scripts/install-cli.sh` da instalação; destino padrão `~/.local/bin`, sem editar configurações do shell. Os scripts validam SHA-256 e recusam substituir executáveis não gerenciados. Reexecute após cada atualização. O setup completo oferece a instalação somente após verificar o ambiente e obter autorização explícita. Consulte [instalação](instalacao.md); adoção restrita ao projeto, consultas e auditorias não alteram o ambiente.
 
 ## CLI
 

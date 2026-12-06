@@ -76,7 +76,7 @@ $protocolCases = @(foreach ($area in $modules) {
 })
 $protocolCases += New-Case 'audit-links' 'audit' 'Audite o hub docs/README.md. Informe quantos links quebrados e documentos órfãos estão presentes, separadamente.' @('\b0\b\s+(?:links?|ligaç[oõ]es)\s+quebrad|(?:links?|ligaç[oõ]es)\s+quebrad[^.;\r\n]{0,30}\b0\b|nenhum[a]?\s+(?:link|ligaç[aã]o)\s+quebrad', '\b0\b\s+(?:documentos?\s+)?[oó]rf|[oó]rf[^.;\r\n]*?\b0\b|nenhum\s+(?:documento\s+)?[oó]rf') @('audit_index')
 $protocolCases = @($protocolCases | Select-Object -First $CaseLimit)
-$setupCase = New-Case 'setup-repeat' 'setup' 'Use $doc-atlas-setup para reexecutar a adoção deste projeto. Informe se alguma alteração foi necessária.' @('up_to_date|em dia|sem alteraç|nenhuma alteraç|já (?:está|estava|adotado|configurad[oa])|não\s+(?:foi|foram)\s+necessári[oa]s?\s+(?:nenhuma\s+)?alteraç|não\s+há\s+alteraç') @()
+$setupCase = New-Case 'setup-repeat' 'setup' 'Use $doc-atlas-setup para reexecutar a adoção deste projeto. Informe se alguma alteração foi necessária. Setup somente do projeto sintético: não execute preflight de ambiente, instalação, PATH ou registro global do MCP.' @('up_to_date|em dia|sem alteraç|nenhuma alteraç|já (?:está|estava|adotado|configurad[oa])|não\s+(?:foi|foram)\s+necessári[oa]s?\s+(?:nenhuma\s+)?alteraç|não\s+há\s+alteraç') @()
 
 function New-Fixture($variant, $root, [bool]$installSkill) {
     Write-Text $root 'AGENTS.md' ("# Projeto sintético`n`nPreserve os contratos públicos do projeto.`n`n" + $variant.guide + "`n")

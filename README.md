@@ -52,6 +52,10 @@ docatlas stats --codex-log "C:/path/to/session.jsonl"
 
 As chamadas CLI e MCP gravam somente dados numéricos e identificadores com hash salgado, no SQLite local. Não há envio de telemetria, nem leitura automática de históricos do Codex. A comparação `gain` é uma estimativa de contexto (bytes UTF-8 / 4), usando o tamanho integral dos arquivos selecionados como evidência; não mede economia causal de tokens do agente. Para medir tokens reais, forneça explicitamente um log JSONL. Consulte [monitoramento](plugins/doc-atlas/references/monitoramento.md).
 
+## Instalação assistida na primeira adoção
+
+Se preferir não executar os instaladores manualmente, invoque `$doc-atlas-setup` após instalar o plugin. O agente verifica CLI, PATH e MCP sem escrita e pede autorização apenas para as ações necessárias. Se o ambiente estiver pronto, não pede permissão. A negativa não impede a adoção com ferramentas compatíveis. Veja [instalação assistida](plugins/doc-atlas/references/instalacao.md).
+
 ## Uso: adote uma vez, consulte normalmente
 
 ### Skills
@@ -70,7 +74,7 @@ No projeto a adotar, invoque:
 Use $doc-atlas-setup para adotar ou atualizar este projeto.
 ```
 
-A invocação explícita sem tarefa mais restrita começa por `docatlas setup-status --root .` ou pelo MCP `setup-status`. Com `up_to_date`, a skill encerra após verificar schema 2, hub, AGENTS.md e README. Quando há ajustes, a adoção organiza ou migra a documentação, instala ou atualiza o guia no AGENTS.md e integra o link no README. O fluxo preserva instruções personalizadas, fatos e autoria e valida antes e depois da migração. Consultas e auditorias somente leitura nunca iniciam setup.
+Após o preflight de ambiente (quando aplicável), a verificação do projeto começa por `docatlas setup-status --root .` ou pelo MCP `setup-status`. Com `up_to_date`, a skill encerra após verificar schema 2, hub, AGENTS.md e README. Quando há ajustes, a adoção organiza ou migra a documentação, instala ou atualiza o guia no AGENTS.md e integra o link no README. O fluxo preserva instruções personalizadas, fatos e autoria e valida antes e depois da migração. Consultas e auditorias somente leitura nunca iniciam setup.
 
 | Operação | Exemplo |
 | --- | --- |

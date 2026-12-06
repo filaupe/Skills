@@ -2,6 +2,7 @@
 
 - Local SQLite operational metrics, context reduction estimates, CLI stats/gain and selected Codex JSONL analysis.
 - User-local CLI installation and PATH integration on Windows; stable registration path, POSIX PATH guidance.
+- Full setup offers only necessary, separately approved CLI/PATH/MCP changes after a read-only preflight; customized registrations remain untouched.
 - Resumable agent benchmarks; setup and MCP token targets still under validation.
 
 - `setup-status` somente leitura no CLI e MCP permite encerrar reexecuções sem alterações.

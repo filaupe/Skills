@@ -19,6 +19,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked
+      - name: Test assisted setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-setup-environment.ps1 -Binary target/debug/docatlas.exe
+      - name: Test assisted setup (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: sh scripts/test-setup-environment.sh
       - run: cargo +stable run --locked -- validate --root examples/doc-atlas/small-project
       - run: cargo +stable run --locked -- validate --root examples/doc-atlas/large-project
       - run: cargo +stable run --locked -- bench --areas 3 --topics 15 --samples 6
