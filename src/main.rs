@@ -13,6 +13,7 @@ mod metadata;
 mod retrieve;
 mod scope;
 mod setup_review;
+mod setup_status;
 mod validate;
 mod validation_delta;
 
@@ -67,6 +68,17 @@ impl ScopeArgs {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
+    /// Check DocAtlas adoption status without changing the project.
+    SetupStatus {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// Hub path; defaults to the managed AGENTS.md link or docs/README.md.
+        #[arg(long)]
+        index: Option<PathBuf>,
+        /// Documentation scope; defaults to the hub directory and can be repeated.
+        #[arg(long, value_name = "PATH")]
+        scope: Vec<PathBuf>,
+    },
     /// Validate a documentation hub, index coverage, links, anchors and metadata.
     Validate {
         #[command(flatten)]
@@ -347,6 +359,15 @@ fn execute(cli: Cli) -> Result<u8, String> {
     let pretty = cli.pretty;
     let brief = cli.brief;
     match cli.command {
+        Commands::SetupStatus { root, index, scope } => {
+            let report = if index.is_none() && scope.is_empty() {
+                setup_status::check(&root)?
+            } else {
+                setup_status::check_scoped(&root, index.as_deref(), &scope)?
+            };
+            emit(&report, pretty)?;
+            Ok(0)
+        }
         Commands::Validate {
             scope,
             index,

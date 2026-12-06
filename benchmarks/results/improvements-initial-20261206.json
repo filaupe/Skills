@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "date": "2026-12-06",
+  "kind": "initial-candidate-before-follow-up-fixes",
+  "model": "gpt-6-luna",
+  "effort": "low",
+  "variants": [
+    {
+      "guide_version": 5,
+      "adoption_reference_sha256": "4012A5A46C2F019962BDE279EF972EFBC7F8F1CCFBCD2044CBF1B37A11ACE414",
+      "mode": "baseline",
+      "binary_sha256": "36E63C10DD30774C4D41EA0E26DD7F330124CDB8AF7D03644DC07230AB7FA7F7",
+      "setup_skill_sha256": "401CE5025E4BF4468047B8904A546DFB0FCD3351B8CDB10FDC612233CBFCAC8A"
+    },
+    {
+      "guide_version": 6,
+      "adoption_reference_sha256": "2C44CEF25BF38851A586D6AD1DB8B55B6DE776CB6F64E2593C9D82322677A9FF",
+      "mode": "candidate",
+      "binary_sha256": "8A1E45D34D4C82AE0957FE3582AF9143258E3149F2FE9C571F84A78F84C294B8",
+      "setup_skill_sha256": "FD8A667EF1AA2BAC02E9DC1FC749DBFF69360928A07A998D9F3CA3EFA90DDD7B"
+    }
+  ],
+  "setup": {
+    "pairs_observed": 3,
+    "correct_pairs": 3,
+    "baseline": {
+      "planned": 3,
+      "observed": 3,
+      "correct": 3,
+      "protocol_ok": 0,
+      "protocol_percent_observed": 0.0,
+      "protocol_and_correct": 0,
+      "first_mcp": 0,
+      "first_natural_request": 0,
+      "fallback_after_mcp_failure": 0,
+      "expected_symbol_first": 0,
+      "actual_setup_status": 0,
+      "total_tokens_correct_pairs": 383916.0,
+      "uncached_tokens_correct_pairs": 75948.0
+    },
+    "candidate": {
+      "planned": 3,
+      "observed": 3,
+      "correct": 3,
+      "protocol_ok": 0,
+      "protocol_percent_observed": 0.0,
+      "protocol_and_correct": 0,
+      "first_mcp": 0,
+      "first_natural_request": 0,
+      "fallback_after_mcp_failure": 0,
+      "expected_symbol_first": 0,
+      "actual_setup_status": 3,
+      "total_tokens_correct_pairs": 194043.0,
+      "uncached_tokens_correct_pairs": 73979.0
+    },
+    "total_savings_percent_correct_pairs": 49.46,
+    "uncached_savings_percent_correct_pairs": 2.59
+  },
+  "protocol": {
+    "pairs": 21,
+    "correct_pairs": 20,
+    "baseline_correct": 20,
+    "candidate_correct": 21,
+    "baseline_strict": 13,
+    "candidate_strict": 18,
+    "baseline_first_mcp": 20,
+    "candidate_first_mcp": 19,
+    "baseline_total_tokens": 970342.0,
+    "candidate_total_tokens": 889676.0,
+    "total_savings_percent": 8.31,
+    "baseline_uncached_tokens": 258022.0,
+    "candidate_uncached_tokens": 254668.0,
+    "uncached_savings_percent": 1.3
+  },
+  "manual_review": [
+    "All 48 answers and 31 successful strict calls were reviewed against the synthetic facts.",
+    "shipping-impact baseline was a false negative: declared_code_ref is equivalent to code_refs.",
+    "scheduling-code baseline was a false positive: it cited line 3 instead of line 2."
+  ],
+  "limitations": [
+    "Synthetic cases; small sample and shared upstream cache.",
+    "Uncached tokens include output tokens.",
+    "Initial candidate predates later fixes to C# constants, routing, and partial errors."
+  ]
+}

@@ -1,5 +1,27 @@
 # Benchmarks
 
+## Reexecução e protocolo com agentes reais
+
+`run-improvements.ps1` compara em pares uma versão anterior e a candidata, com binários e diretórios do plugin fornecidos explicitamente:
+
+```powershell
+./benchmarks/run-improvements.ps1 -CodexHome CAMINHO_ISOLADO_AUTENTICADO -BaselineBinary CAMINHO_BINARIO_ANTERIOR -BaselinePlugin CAMINHO_PLUGIN_ANTERIOR -CandidateBinary target/release/docatlas.exe -CandidatePlugin plugins/doc-atlas
+```
+
+Use um `CODEX_HOME` separado, previamente autenticado pelo titular, sem copiar credenciais nem usar links para o diretório pessoal. O runner recusa o diretório pessoal porque processos Codex podem atualizar skills e limpar logs nele. Os agentes rodam sequencialmente em projetos sintéticos de `target/`; o runner preserva os hashes dos fixtures e registra tokens, acerto por marcadores, primeira recuperação, argumentos MCP e acionamento do status. A configuração padrão executa três pares de reexecução e 21 tarefas pertinentes por versão; `-CaseLimit 1 -SetupRepetitions 1` permite uma checagem rápida. O relatório sanitizado e os eventos brutos permanecem em `target/`; estes últimos podem conter caminhos locais. A amostra e o cache compartilhado limitam as conclusões. Compare tokens apenas entre pares com respostas corretas e não interprete caracteres como tokens.
+
+`protocol_ok` exige os campos estruturados esperados na primeira chamada; é uma medida mais estrita que a política v5, que também admite `request`. Chamadas naturais e fallback após falha são contabilizados separadamente. Execute `./scripts/test-improvements-scoring.ps1` para verificar os critérios do avaliador.
+
+### Retomada sem repetir os agentes
+
+Após uma interrupção, repita a invocação original acrescentando `-ResumeReport target/docatlas-improvements/<id>/report.json`. O runner cria um novo relatório, preserva os resultados e logs anteriores e retenta apenas casos não avaliados por limite de uso ou autenticação. Falhas de precisão, conformidade e timeout não são descartadas. Não altere os binários, referências, skill, modelo ou parâmetros da matriz entre retomadas. Checkpoints legados exigem o timeout padrão original; os novos também conferem o digest da suite.
+
+- `-PlanOnly`: valida o checkpoint sem iniciar Codex.
+- `-MaxNewRuns 4`: limita a quatro novas execuções individuais, não quatro pares.
+- `remaining_runs`: execuções pendentes; `interrupted_attempts`: histórico de interrupções. Não declare a meta comprovada por uma matriz parcial.
+
+Cada tentativa gera um checkpoint atômico. Use o relatório mais recente na próxima retomada e preserve os diretórios anteriores. Para testar sem tokens de LLM, execute `./scripts/test-improvements-resume.ps1`.
+
 O núcleo Rust inclui um benchmark offline reproduzível:
 
 ```text

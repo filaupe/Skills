@@ -35,6 +35,8 @@ Todas as operações em projetos são somente leitura. Conteúdo de documentos �
 
 ## Diagnóstico em etapas
 
+`docatlas setup-status --root .` verifica em uma operação somente leitura o schema 2, a estrutura documental, o bloco gerenciado no AGENTS.md e o link raiz no README. O hub padrão vem do guia gerenciado ou de `docs/README.md`. Use `--index` para indicar um caminho explícito e `--scope` repetível para escopos distribuídos. Um resultado concluído usa código 0; leia `status` (`up_to_date`, `needs_setup` ou `blocked`). Só `up_to_date` dispensa novas leituras no setup. No MCP do projeto, use `setup-status` com `index` e `scopes` opcionais.
+
 Use [preflight econômico](setup-economico.md): `validate --summary` mostra apenas contagens; `diagnostics --report <arquivo.json>` inspeciona um relatório salvo sem executar nova varredura. `catalog-inspect --file <hub>` lista tabelas e contagens, e `--table N --rows --limit N` permite extração localizada de linhas. São operações somente leitura, não migradores.
 
 `validate` retorna `diagnostic_schema`, `context`, `error_counts`, `warning_counts` e `metrics.archived_in_place`. Os códigos classificam achados mesmo quando a lista é truncada. Salve um relatório completo JSON UTF-8 com `--max-issues 10000` fora do repositório. Na comparação, use `validate --baseline <relatorio.json>` com o mesmo hub, escopos, exclusões, limites e modo `--allow-legacy`. Cada diagnóstico atual recebe `baseline_state`, e `comparison` informa introduzidos, preexistentes e resolvidos. Relatório incompleto ou contexto diferente é recusado. O código de saída continua refletindo erros atuais; baseline não isenta validação. O arquivo de baseline é parâmetro explícito do CLI, não do MCP.

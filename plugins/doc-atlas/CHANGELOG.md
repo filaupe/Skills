@@ -1,5 +1,8 @@
 # Em desenvolvimento
 
+- `setup-status` somente leitura no CLI e MCP permite encerrar reexecuções sem alterações.
+- Guia v6 mais direto, recuperação conjunta de código e documentos e sinalização de evidência parcial.
+- Snapshot e registros incrementais do índice de símbolos, com SHA-256 e compactação limitada.
 - Diário transacional incremental, sem File.Replace; escrita verificada por bloqueio exclusivo e recuperação por sequência/hash.
 - Preflight econômico: resumo de validação, inspeção de relatórios paginada e extração de tabelas Markdown somente leitura, sem migrador nativo.
 - Busca de símbolos com seletor arquivo#nome, alternativas compactas, qualificação de namespaces C# e processamento em lotes.

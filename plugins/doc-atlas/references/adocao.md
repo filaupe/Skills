@@ -18,18 +18,17 @@ Instale exatamente um bloco gerenciado no AGENTS.md raiz, criando o arquivo se f
 
 ~~~markdown
 <!-- doc-atlas:agents -->
-<!-- doc-atlas:guide-version: 5 -->
+<!-- doc-atlas:guide-version: 6 -->
 ## DocAtlas — protocolo de contexto do projeto
 
-- **Obrigatório:** em investigação de assunto, contrato ou implementação desconhecida, consulta de vários arquivos, conferência código/docs, impacto ou auditoria, use DocAtlas como primeira recuperação. Antes de abrir catálogos ou fazer busca ampla, chame o servidor MCP `docatlas`, ferramenta `project_context`. A recuperação pelo MCP já cumpre a consulta ao índice. Não é necessário invocar a skill novamente.
-- Agrupe assuntos em `queries`, identificadores em `symbols`, mapas em `files`. Use `changed` para impacto e `audit_index` para auditoria; `request` é alternativa para um pedido natural. Confira a evidência de cada item. Se suficiente, responda ou execute a tarefa sem repetir a investigação. Se insuficiente, refine só a lacuna com `expand: true`, `sections` ou leitura pontual.
-- **Fallback obrigatório:** se a ferramenta não estiver exposta, tente a descoberta disponível uma vez. Se o MCP estiver ausente ou falhar, use `docatlas context --query "assunto" --brief` quando o CLI compatível estiver instalado (`--request`, `--changed`, `--symbol`, `--expand` conforme o caso). Se nenhum caminho estiver disponível, navegue pelo [hub documental](docs/README.md) e leia só os destinos pertinentes. Não instale ferramentas, não procure executáveis no disco nem bloqueie a tarefa por falta do MCP.
-- O protocolo de recuperação vale mesmo com migração documental pendente. Não presuma schema validado; confira avisos e evidências. Originais de acervo não representam contratos vigentes; consulte-os explicitamente só quando pertinente. Não inicie nova migração durante consulta ou manutenção.
-- **Exceções:** pergunta geral, caminho conhecido com leitura simples ou contexto já suficiente não exige DocAtlas. Somente leitura permite consultas, não alterações. Respeite restrições superiores e do usuário. Após mudanças reais, agrupe caminhos para impacto e atualize só documentação e índices afetados. Preserve fatos, IDs, autoria e ADRs materiais.
+- **Obrigatório:** para assunto ou código desconhecido, vários arquivos, conferência código/docs, impacto ou auditoria, chame primeiro `project_context` no MCP `docatlas`, antes de catálogos ou busca ampla; não reinvoque a skill.
+- Na mesma chamada, agrupe fatos documentais em `queries` e identificadores de código em `symbols`. Não busque o símbolo na documentação quando apenas código for necessário. Use `files` para arquivos conhecidos, `changed` para impacto e `audit_index` para auditoria. Confira cada evidência; se faltar, refine apenas a lacuna com `expand`, `sections`, `symbols` ou leitura pontual.
+- **Fallback obrigatório:** descubra o MCP uma vez se não estiver exposto. Se ausente ou falhar, use `docatlas context --brief` com os argumentos pertinentes; sem CLI, consulte o [hub documental](docs/README.md). Não instale ferramentas nem bloqueie a tarefa por indisponibilidade.
+- **Exceções:** perguntas gerais, leitura simples de caminho conhecido e contexto suficiente dispensam recuperação. O protocolo também vale com migração pendente; avisos e acervos não comprovam contratos atuais. Após mudanças, verifique impacto e mantenha documentos afetados, fatos, IDs, autoria e ADRs materiais.
 <!-- /doc-atlas:agents -->
 ~~~
 
-- Marcadores exatos `<!-- doc-atlas:agents -->` e `<!-- /doc-atlas:agents -->` delimitam a política; `guide-version: 5` é independente do schema documental. Substitua só o bloco íntegro de versão anterior ou desatualizado; se já correto, não regrave. Marcadores duplicados/malformados ou versão futura: reporte conflito sem sobrescrever.
+- Marcadores exatos `<!-- doc-atlas:agents -->` e `<!-- /doc-atlas:agents -->` delimitam a política; `guide-version: 6` é independente do schema documental. Substitua só o bloco íntegro de versão anterior ou desatualizado; se já correto, não regrave. Marcadores duplicados/malformados ou versão futura: reporte conflito sem sobrescrever.
 - Converta seção documental DocAtlas antiga sem marcadores apenas quando inequivocamente identificável. Preserve instruções específicas misturadas à seção; não duplique nem remova políticas desconhecidas. Se ambíguo, reporte o bloqueio. Preserve bytes, BOM, fim de linha e prefixo/sufixo não afetados. Não crie AGENTS de subdiretórios só para instalar a política.
 - Use link relativo real do hub. Se fora de docs, informe escopo; se o MCP não suportar esse escopo, use índice ou CLI com `--scope`/`--index`. Acrescente ao README raiz um único link para o hub quando faltar, preservando conteúdo. Crie README mínimo somente se faltar e houver conteúdo real.
 

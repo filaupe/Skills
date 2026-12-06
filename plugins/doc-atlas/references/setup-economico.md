@@ -5,7 +5,7 @@ Use ferramentas locais para o volume de dados e o modelo apenas para decisões s
 ## Caminho rápido
 
 - Somente integração: verifique existência do hub, bloco gerenciado do AGENTS.md e link no README. Não faça inventário completo, migração, auditoria estrutural ou cópia do corpus. Prepare apenas os arquivos raiz e o hub necessário à verificação de integração.
-- Projeto atual: `docatlas validate --root . --index docs/README.md --summary`. Se conformidade, guia e link estiverem corretos, encerre sem gravar. Se houver achados, trabalhe só com os grupos afetados.
+- Projeto atual: `docatlas setup-status --root .` ou MCP `setup-status`. `up_to_date` encerra o setup sem novas leituras. `needs_setup` aponta os itens a revisar. `blocked` indica conflito ou estado que exige inspeção antes de alterar. Se a operação não estiver disponível, confirme guia e README e use `docatlas validate --root . --index docs/README.md --summary` para o schema e a estrutura.
 - Projeto legado ou grande: não imprima o hub inteiro. O inspetor de tabelas identifica cabeçalhos, intervalos, contagens e schema sem reproduzir linhas. A estrutura real pode exigir decisões do agente.
 
 ## Relatório completo fora do contexto

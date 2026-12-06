@@ -940,6 +940,16 @@ impl Engine {
                         )
                         .map_err(error)?;
                 }
+                let broader = minimum.div_ceil(2).max(2);
+                if top.is_empty() && broader < relaxed {
+                    partial = true;
+                    top = searcher
+                        .search(
+                            &self.query(&terms, broader),
+                            &TopDocs::with_limit(top_limit),
+                        )
+                        .map_err(error)?;
+                }
                 let phrase = find::normalize(query);
                 for (score, address) in top {
                     let stored: TantivyDocument = searcher.doc(address).map_err(error)?;
@@ -1019,9 +1029,17 @@ impl Engine {
                         self.evidence(&path, slot, max_chars, hint, route, None, query, &terms)?;
                     let text = find::normalize(&hit.text);
                     let tokens: BTreeSet<_> = text.split_whitespace().collect();
-                    if partial {
-                        hit.match_note =
-                            Some("partial lexical concept match; verify before answering".into());
+                    let missing: Vec<_> = terms.iter().filter(|t| !t.matches(&tokens)).collect();
+                    if !missing.is_empty() {
+                        let list = missing.iter().take(6)
+                            .map(|t| t.originals.join("/"))
+                            .collect::<Vec<_>>().join(", ");
+                        let more = if missing.len() > 6 { ", …" } else { "" };
+                        hit.match_note = Some(format!(
+                            "partial evidence; terms not in excerpt: {list}{more}; refine missing evidence"
+                        ));
+                    } else if partial {
+                        hit.match_note = Some("partial lexical match; verify evidence".into());
                     } else if terms
                         .iter()
                         .any(|t| t.matches(&tokens) && !t.literal(&tokens))

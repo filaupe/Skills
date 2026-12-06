@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "date": "2026-12-06",
+  "platform": "Windows x64",
+  "command": "cargo test --release --locked --offline --bin docatlas benchmark_symbol_persistence -- --ignored --nocapture",
+  "index_source_sha256": "6235c51f06581c970db95cd857160a5564cba000665555cc0c173bcdd056690d",
+  "snapshot_bytes": 6193717,
+  "edits_per_scenario": 65,
+  "method": "Synthetic source-symbol index; alternating buffered full snapshots and incremental records on the same disk; periodic compaction included.",
+  "results": [
+    {
+      "changed_files": 1,
+      "full_median_ms": 15.394,
+      "incremental_median_ms": 1.159,
+      "median_reduction_percent": 92.47,
+      "total_reduction_percent": 90.84,
+      "record_bytes": 1602
+    },
+    {
+      "changed_files": 4,
+      "full_median_ms": 13.656,
+      "incremental_median_ms": 1.046,
+      "median_reduction_percent": 92.34,
+      "total_reduction_percent": 90.78,
+      "record_bytes": 5993
+    }
+  ],
+  "limitations": [
+    "Measures persistence only, not complete query latency.",
+    "Synthetic fixture; power loss was not physically induced."
+  ]
+}

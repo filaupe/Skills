@@ -417,7 +417,10 @@ impl Validator {
         let paths: Vec<_> = self.coverage.iter().cloned().collect();
         for path in paths {
             if let Some(doc) = self.load(&path) {
-                if !self.indexes.contains(&path) && !self.routes.contains_key(&path) {
+                // Root discovery files have their own links to the hub and need no route back.
+                let entrypoint = path == Path::new("AGENTS.md") || path == Path::new("README.md");
+                if !entrypoint && !self.indexes.contains(&path) && !self.routes.contains_key(&path)
+                {
                     self.issue(
                         true,
                         "unindexed_document",

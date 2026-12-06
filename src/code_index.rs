@@ -9,9 +9,9 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
-    io::{BufReader, Read, Write},
+    io::{self, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::Instant,
@@ -25,7 +25,12 @@ const MAX_DECLARATIONS: usize = 4096;
 const MAX_CACHED_DECLARATIONS: usize = 250_000;
 const MAX_CACHE_AST_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SNAPSHOT: u64 = 128 * 1024 * 1024;
+const MAX_JOURNAL_BYTES: usize = 8 * 1024 * 1024;
+const MAX_JOURNAL_RECORDS: usize = 32;
+const MAX_DELTA_FILES: usize = 512;
+const CHECKSUM_BYTES: usize = 32;
 const FORMAT: u32 = 2;
+const CSHARP_AST_REVISION: u32 = 1;
 
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct IndexStats {
@@ -52,6 +57,8 @@ pub struct IndexStats {
 }
 #[derive(Serialize, Deserialize)]
 struct Ast {
+    #[serde(default)]
+    revision: u32,
     symbols: Vec<Symbol>,
     incomplete: bool,
 }
@@ -107,15 +114,44 @@ fn possible(bits: &[u64], s: &str) -> bool {
             .iter()
             .all(|p| bits[p / 64] & (1u64 << (p % 64)) != 0)
 }
-#[derive(Deserialize)]
-struct Snapshot {
+#[derive(Serialize, Deserialize)]
+struct Snapshot<E> {
     format: u32,
     key: String,
-    entries: BTreeMap<PathBuf, Entry>,
+    #[serde(default)]
+    revision: u64,
+    entries: E,
+}
+#[derive(Serialize, Deserialize)]
+struct Delta<E> {
+    key: String,
+    revision: u64,
+    entries: E,
+}
+struct DeltaBuffer {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+impl Write for DeltaBuffer {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.limit - self.bytes.len() {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 struct Disk {
     dir: PathBuf,
     key: String,
+    records: BTreeSet<u64>,
+    revision: u64,
+    journal_bytes: usize,
+    ready: bool,
     _lock: File,
 }
 
@@ -198,40 +234,116 @@ impl Disk {
             .open(p)
             .map_err(|e| e.to_string())?;
         FileExt::try_lock_exclusive(&lock).map_err(|_| "symbol cache already in use".to_owned())?;
+        let mut records = BTreeSet::new();
+        for item in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+            let name = item.map_err(|e| e.to_string())?.file_name();
+            if let Some(id) = name
+                .to_str()
+                .and_then(|name| name.strip_prefix("symbols-"))
+                .and_then(|name| name.strip_suffix(".delta"))
+                .and_then(|number| {
+                    number
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|id| *id > 0 && number == id.to_string())
+                })
+            {
+                records.insert(id);
+                if records.len() > MAX_JOURNAL_RECORDS {
+                    return Err("too many symbol journal records".into());
+                }
+            }
+        }
         Ok(Self {
             dir,
             key,
+            records,
+            revision: 0,
+            journal_bytes: 0,
+            ready: false,
             _lock: lock,
         })
     }
-    fn load(&self, project: &Project) -> Result<BTreeMap<PathBuf, Entry>, String> {
+
+    fn record_path(&self, revision: u64) -> PathBuf {
+        self.dir.join(format!("symbols-{revision}.delta"))
+    }
+
+    fn load(&mut self, project: &Project) -> Result<BTreeMap<PathBuf, Entry>, String> {
         let p = self.dir.join("symbols.json");
-        if !p.exists() {
+        if self.records.is_empty()
+            && fs::symlink_metadata(&p).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
             return Ok(BTreeMap::new());
         }
         plain(&p, false)?;
         if fs::metadata(&p).map_err(|e| e.to_string())?.len() > MAX_SNAPSHOT {
             return Err("symbol snapshot too large".into());
         }
-        let s: Snapshot =
+        let mut s: Snapshot<BTreeMap<PathBuf, Entry>> =
             serde_json::from_reader(BufReader::new(File::open(p).map_err(|e| e.to_string())?))
                 .map_err(|e| e.to_string())?;
         if s.format != FORMAT || s.key != self.key || s.entries.len() > MAX_FILES {
             return Err("symbol snapshot key/format mismatch".into());
         }
+        self.revision = s.revision;
+        for &id in self.records.iter().filter(|&&id| id > s.revision) {
+            if self.revision.checked_add(1) != Some(id) {
+                return Err("symbol journal has missing records".into());
+            }
+            let p = self.record_path(id);
+            plain(&p, false)?;
+            let available = MAX_JOURNAL_BYTES - self.journal_bytes;
+            let mut bytes = Vec::new();
+            File::open(p)
+                .map_err(|e| e.to_string())?
+                .take((available + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            if bytes.len() <= CHECKSUM_BYTES || bytes.len() > available {
+                return Err("invalid symbol journal record size".into());
+            }
+            let (checksum, body) = bytes.split_at(CHECKSUM_BYTES);
+            if checksum != &Sha256::digest(body)[..] {
+                return Err("invalid symbol journal checksum".into());
+            }
+            let delta: Delta<BTreeMap<PathBuf, Option<Entry>>> =
+                serde_json::from_slice(body).map_err(|e| e.to_string())?;
+            if delta.key != self.key
+                || delta.revision != id
+                || delta.entries.len() > MAX_DELTA_FILES
+            {
+                return Err("symbol journal key/revision mismatch".into());
+            }
+            for (path, entry) in delta.entries {
+                validate_entry_path(project, &path)?;
+                if let Some(entry) = entry {
+                    s.entries.insert(path, entry);
+                } else {
+                    s.entries.remove(&path);
+                }
+            }
+            if s.entries.len() > MAX_FILES {
+                return Err("too many symbol cache entries".into());
+            }
+            self.revision = id;
+            self.journal_bytes += bytes.len();
+        }
         let mut count = 0usize;
         let mut bytes = 0usize;
-        for (p, e) in &s.entries {
-            if scope::relative(p)? != *p
-                || project.is_excluded(p)
-                || scope::in_archive(p)
-                || !supported(p)
-                || e.filter.len() != FILTER_WORDS
-                || (!project.scopes.is_empty() && !project.scopes.iter().any(|s| p.starts_with(s)))
-            {
+        for (p, e) in &mut s.entries {
+            validate_entry_path(project, p)?;
+            if e.filter.len() != FILTER_WORDS {
                 return Err("invalid source snapshot entry".into());
             }
             if let Some(ast) = &e.ast {
+                if p.extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("cs"))
+                    && ast.revision != CSHARP_AST_REVISION
+                {
+                    e.ast = None;
+                    continue;
+                }
                 count = count.saturating_add(ast.symbols.len());
                 bytes = bytes.saturating_add(ast_size(ast));
                 if bytes > MAX_CACHE_AST_BYTES
@@ -248,34 +360,128 @@ impl Disk {
                 }
             }
         }
+        self.ready = true;
         Ok(s.entries)
     }
-    fn save(&self, entries: &BTreeMap<PathBuf, Entry>) -> Result<(), String> {
-        #[derive(Serialize)]
-        struct Borrowed<'a> {
-            format: u32,
-            key: &'a str,
-            entries: &'a BTreeMap<PathBuf, Entry>,
+
+    fn save(
+        &mut self,
+        entries: &BTreeMap<PathBuf, Entry>,
+        changed: &BTreeSet<PathBuf>,
+    ) -> Result<(), String> {
+        let result = self.try_append(entries, changed).and_then(|appended| {
+            if appended {
+                Ok(())
+            } else {
+                self.save_snapshot(entries)
+            }
+        });
+        // A failed refresh may have in-memory changes absent from the next delta.
+        self.ready = result.is_ok();
+        result
+    }
+
+    fn try_append(
+        &mut self,
+        entries: &BTreeMap<PathBuf, Entry>,
+        changed: &BTreeSet<PathBuf>,
+    ) -> Result<bool, String> {
+        if !self.ready
+            || self.records.len() >= MAX_JOURNAL_RECORDS
+            || changed.len() > MAX_DELTA_FILES
+        {
+            return Ok(false);
         }
+        let Some(limit) = (MAX_JOURNAL_BYTES - self.journal_bytes).checked_sub(CHECKSUM_BYTES)
+        else {
+            return Ok(false);
+        };
+        let Some(revision) = self.revision.checked_add(1) else {
+            return Ok(false);
+        };
+        let delta = Delta {
+            key: self.key.clone(),
+            revision,
+            entries: changed
+                .iter()
+                .map(|p| (p, entries.get(p)))
+                .collect::<BTreeMap<_, _>>(),
+        };
+        let mut body = DeltaBuffer {
+            bytes: Vec::new(),
+            limit,
+        };
+        if let Err(e) = serde_json::to_writer(&mut body, &delta) {
+            return if e.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
+                Ok(false)
+            } else {
+                Err(e.to_string())
+            };
+        }
+        let path = self.record_path(revision);
         let mut tmp = tempfile::NamedTempFile::new_in(&self.dir).map_err(|e| e.to_string())?;
+        tmp.write_all(&Sha256::digest(&body.bytes))
+            .and_then(|_| tmp.write_all(&body.bytes))
+            .map_err(|e| e.to_string())?;
+        self.records.insert(revision);
+        self.commit(tmp, &path)?;
+        self.revision = revision;
+        self.journal_bytes += CHECKSUM_BYTES + body.bytes.len();
+        Ok(true)
+    }
+
+    fn save_snapshot(&mut self, entries: &BTreeMap<PathBuf, Entry>) -> Result<(), String> {
+        let revision = self.revision.max(self.records.last().copied().unwrap_or(0));
+        let mut tmp = tempfile::NamedTempFile::new_in(&self.dir).map_err(|e| e.to_string())?;
+        let mut writer = BufWriter::new(tmp.as_file_mut());
         serde_json::to_writer(
-            tmp.as_file_mut(),
-            &Borrowed {
+            &mut writer,
+            &Snapshot {
                 format: FORMAT,
-                key: &self.key,
+                key: self.key.clone(),
+                revision,
                 entries,
             },
         )
         .map_err(|e| e.to_string())?;
-        tmp.as_file_mut().flush().map_err(|e| e.to_string())?;
+        writer.flush().map_err(|e| e.to_string())?;
+        drop(writer);
         if tmp.as_file().metadata().map_err(|e| e.to_string())?.len() > MAX_SNAPSHOT {
             return Err("symbol snapshot too large".into());
         }
-        tmp.as_file_mut().sync_all().map_err(|e| e.to_string())?;
-        tmp.persist(self.dir.join("symbols.json"))
+        self.commit(tmp, &self.dir.join("symbols.json"))?;
+        self.revision = revision;
+        self.journal_bytes = 0;
+        // The snapshot revision fences records left by interrupted compaction.
+        let dir = &self.dir;
+        self.records.retain(|id| {
+            fs::remove_file(dir.join(format!("symbols-{id}.delta")))
+                .is_err_and(|e| e.kind() != io::ErrorKind::NotFound)
+        });
+        Ok(())
+    }
+
+    fn commit(&self, tmp: tempfile::NamedTempFile, path: &Path) -> Result<(), String> {
+        tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+        tmp.persist(path).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        File::open(&self.dir)
+            .and_then(|dir| dir.sync_all())
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+}
+
+fn validate_entry_path(project: &Project, p: &Path) -> Result<(), String> {
+    if scope::relative(p)? != p
+        || project.is_excluded(p)
+        || scope::in_archive(p)
+        || !supported(p)
+        || (!project.scopes.is_empty() && !project.scopes.iter().any(|s| p.starts_with(s)))
+    {
+        return Err("invalid source snapshot entry".into());
+    }
+    Ok(())
 }
 #[derive(Debug)]
 struct Selection {
@@ -509,6 +715,11 @@ fn process(
                 w.parsed = true;
                 w.incomplete |= f.parse_errors || f.truncated;
                 entry.ast = Some(Ast {
+                    revision: if f.language == "csharp" {
+                        CSHARP_AST_REVISION
+                    } else {
+                        0
+                    },
                     symbols: f.symbols,
                     incomplete: f.parse_errors || f.truncated,
                 });
@@ -617,7 +828,7 @@ impl SymbolIndex {
         };
         if let Some(base) = cache_dir {
             match Disk::open(base, &s.project) {
-                Ok(disk) => {
+                Ok(mut disk) => {
                     match disk.load(&s.project) {
                         Ok(e) => {
                             s.restored = e.len();
@@ -754,7 +965,7 @@ impl SymbolIndex {
         let mut counts = vec![[0usize; 3]; names.len()];
         let mut cached_count = 0usize;
         let mut cached_bytes = 0usize;
-        let mut dirty = false;
+        let mut changed = BTreeSet::new();
         // Keep full hash checks and scope protections. Larger I/O batches reduce scheduling overhead.
         let processing = Instant::now();
         for batch in paths.chunks(512) {
@@ -791,7 +1002,7 @@ impl SymbolIndex {
                     stats.candidates += usize::from(w.candidate);
                     stats.parsed += usize::from(w.parsed);
                     stats.reused_asts += usize::from(w.reused_ast);
-                    dirty |= w.changed || w.parsed;
+                    let mut entry_changed = w.changed || w.parsed;
                     if let Some(ast) = &e.ast {
                         let count = ast.symbols.len();
                         let bytes = ast_size(ast);
@@ -800,16 +1011,22 @@ impl SymbolIndex {
                         {
                             e.ast = None;
                             stats.evicted_asts += 1;
-                            dirty = true;
+                            entry_changed = w.changed || !w.parsed;
                         } else {
                             cached_count += count;
                             cached_bytes += bytes;
                         }
                     }
+                    if entry_changed && self.disk.is_some() && !targeted {
+                        changed.insert(p.clone());
+                    }
                     next.insert(p.clone(), e);
                 } else {
                     stats.skipped += 1;
                     stats.removed += usize::from(existed);
+                    if existed && self.disk.is_some() {
+                        changed.insert(p.clone());
+                    }
                 }
                 for (i, ranks) in w.counts.into_iter().enumerate() {
                     for (j, n) in ranks.into_iter().enumerate() {
@@ -832,12 +1049,14 @@ impl SymbolIndex {
         // remove or replace unscanned entries, and do not load/store source text.
         if !targeted {
             stats.removed += self.entries.len();
-            dirty |= stats.removed > 0;
-            self.entries = next;
-            if dirty {
-                if let Some(disk) = &self.disk {
-                    if let Err(e) = disk.save(&self.entries) {
-                        stats.cache_note = Some(format!("symbol snapshot not saved: {e}"));
+            let prior = std::mem::replace(&mut self.entries, next);
+            if let Some(disk) = &mut self.disk {
+                changed.extend(prior.into_keys());
+                if !changed.is_empty() || !disk.ready {
+                    if let Err(e) = disk.save(&self.entries, &changed) {
+                        stats.cache_note = Some(format!("symbol cache not saved: {e}"));
+                    } else {
+                        self.note = None;
                     }
                 }
             }
@@ -1008,6 +1227,269 @@ mod tests {
                 .persistent
         );
         assert!(!d.path().join("cache").exists());
+    }
+    #[test]
+    fn legacy_v2_reparses_csharp_ast_and_keeps_other_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        put(
+            root.path(),
+            "src/Policy.CS",
+            "class Policy {\n    public const int InvoiceRetryLimit = 481;\n}\n",
+        );
+        put(root.path(), "src/other.py", "def Stable(): return 1\n");
+        let names = ["Policy.InvoiceRetryLimit", "Stable"].map(str::to_owned);
+        let snapshot = {
+            let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+            assert_eq!(idx.locate(&names, 1).unwrap().index.parsed, 2);
+            idx.disk.as_ref().unwrap().dir.join("symbols.json")
+        };
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
+        let entry = legacy["entries"]
+            .as_object_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|(path, _)| path.ends_with("Policy.CS"))
+            .unwrap()
+            .1;
+        let ast = entry["ast"].as_object_mut().unwrap();
+        ast.remove("revision");
+        ast.get_mut("symbols")
+            .unwrap()
+            .as_array_mut()
+            .unwrap()
+            .retain(|symbol| symbol["kind"] == "class");
+        let legacy = serde_json::to_vec(&legacy).unwrap();
+        fs::write(&snapshot, &legacy).unwrap();
+
+        for expected_parses in [1, 0] {
+            let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+            let report = idx.locate(&names, 1).unwrap();
+            assert_eq!(report.index.restored, 2);
+            assert_eq!(report.index.reindexed, 0);
+            assert_eq!(report.index.parsed, expected_parses);
+            assert_eq!(report.index.reused_asts, 2 - expected_parses);
+            let hits = &report.groups[0].hits;
+            assert_eq!(hits[0].kind, "constant");
+            assert_eq!(hits[0].name, "Policy.InvoiceRetryLimit");
+            assert!(hits[0].excerpt.contains("481"));
+            assert_eq!(fs::read(&snapshot).unwrap(), legacy);
+        }
+    }
+    #[test]
+    fn persistent_update_keeps_the_snapshot_and_replays_edits_and_removals() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        put(root.path(), "a.py", "def Before(): return 731\n");
+        put(root.path(), "b.py", "def Removed(): return 9\n");
+        put(root.path(), "c.py", "def Stable(): return 5\n");
+        let names = ["Before", "After", "Removed", "Stable"].map(str::to_owned);
+        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        assert_eq!(idx.locate(&names, 1).unwrap().index.parsed, 3);
+        let snapshot = idx.disk.as_ref().unwrap().dir.join("symbols.json");
+        let original = fs::read(&snapshot).unwrap();
+        put(root.path(), "a.py", "def After(): return 852\n");
+        fs::remove_file(root.path().join("b.py")).unwrap();
+        assert_eq!(idx.locate(&names, 1).unwrap().index.removed, 1);
+        assert!(
+            fs::read(snapshot).unwrap() == original,
+            "rewrote the snapshot"
+        );
+        let disk = idx.disk.as_ref().unwrap();
+        let bytes = fs::read(disk.record_path(1)).unwrap();
+        let delta: Delta<BTreeMap<PathBuf, Option<Entry>>> =
+            serde_json::from_slice(&bytes[CHECKSUM_BYTES..]).unwrap();
+        assert_eq!(delta.entries.len(), 2);
+        assert!(delta.entries[Path::new("a.py")].is_some());
+        assert!(delta.entries[Path::new("b.py")].is_none());
+        drop(idx);
+
+        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        let r = idx.locate(&names, 1).unwrap();
+        assert_eq!(r.index.restored, 2);
+        assert_eq!(r.index.reindexed, 0);
+        assert_eq!(r.index.reused_asts, 2);
+        assert!(r.groups[0].hits.is_empty());
+        assert!(r.groups[1].hits[0].excerpt.contains("852"));
+        assert!(r.groups[2].hits.is_empty());
+        assert_eq!(r.groups[3].hits[0].path, "c.py");
+    }
+    #[test]
+    fn legacy_snapshot_compacts_and_ignores_records_left_after_compaction() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let names = name("Cached");
+        put(root.path(), "a.py", "def Cached(): return 0\n");
+        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        idx.locate(&names, 1).unwrap();
+        let disk = idx.disk.as_ref().unwrap();
+        let snapshot = disk.dir.join("symbols.json");
+        let first_record = disk.record_path(1);
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
+        legacy.as_object_mut().unwrap().remove("revision");
+        fs::write(&snapshot, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        drop(idx);
+
+        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        assert_eq!(idx.locate(&names, 1).unwrap().index.restored, 1);
+        let contender = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        assert!(contender.disk.is_none());
+        for n in 1..=MAX_JOURNAL_RECORDS {
+            put(root.path(), "a.py", &format!("def Cached(): return {n}\n"));
+            idx.locate(&names, 1).unwrap();
+        }
+        assert_eq!(
+            idx.disk.as_ref().unwrap().records.len(),
+            MAX_JOURNAL_RECORDS
+        );
+        let stale = fs::read(&first_record).unwrap();
+        put(root.path(), "a.py", "def Cached(): return 852\n");
+        idx.locate(&names, 1).unwrap();
+        assert!(idx.disk.as_ref().unwrap().records.is_empty());
+        assert!(!first_record.exists());
+        fs::write(first_record, stale).unwrap();
+        drop(idx);
+
+        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        let r = idx.locate(&names, 1).unwrap();
+        assert_eq!(r.index.restored, 1);
+        assert_eq!(r.index.reindexed, 0);
+        assert!(r.groups[0].hits[0].excerpt.contains("852"));
+    }
+    #[test]
+    fn damaged_journal_rebuilds_from_sources() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let names = name("Cached");
+        put(root.path(), "a.py", "def Cached(): return 1\n");
+        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        idx.locate(&names, 1).unwrap();
+        put(root.path(), "a.py", "def Cached(): return 2\n");
+        idx.locate(&names, 1).unwrap();
+        let record = idx.disk.as_ref().unwrap().record_path(1);
+        let mut bytes = fs::read(&record).unwrap();
+        bytes[0] ^= 1;
+        fs::write(&record, bytes).unwrap();
+        drop(idx);
+
+        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        let r = idx.locate(&names, 1).unwrap();
+        assert_eq!(r.index.restored, 0);
+        assert_eq!(r.index.reindexed, 1);
+        assert!(r.index.cache_note.unwrap().contains("rebuilding"));
+        assert!(r.groups[0].hits[0].excerpt.contains("return 2"));
+        assert!(!record.exists());
+        drop(idx);
+
+        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        assert_eq!(idx.locate(&names, 1).unwrap().index.restored, 1);
+    }
+    #[test]
+    fn failed_journal_write_retries_all_changes_in_the_next_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let names = name("Cached");
+        put(root.path(), "a.py", "def Cached(): return 1\n");
+        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        idx.locate(&names, 1).unwrap();
+        // A directory at the destination makes the atomic replacement fail.
+        let blocked = idx.disk.as_ref().unwrap().record_path(1);
+        fs::create_dir(&blocked).unwrap();
+        put(root.path(), "a.py", "def Cached(): return 2\n");
+        let r = idx.locate(&names, 1).unwrap();
+        assert!(r.index.cache_note.unwrap().contains("not saved"));
+        assert!(r.groups[0].hits[0].excerpt.contains("return 2"));
+        assert_eq!(idx.locate(&names, 1).unwrap().index.reindexed, 0);
+        drop(idx);
+
+        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        let r = idx.locate(&names, 1).unwrap();
+        assert_eq!(r.index.restored, 1);
+        assert_eq!(r.index.reindexed, 0);
+        assert!(r.index.cache_note.is_none());
+    }
+    #[test]
+    #[ignore = "comparative disk benchmark; run in release with --ignored --nocapture"]
+    fn benchmark_symbol_persistence() {
+        let root = tempfile::tempdir().unwrap();
+        let snapshot_cache = tempfile::tempdir().unwrap();
+        let journal_cache = tempfile::tempdir().unwrap();
+        let project = project(root.path());
+        let mut snapshot = Disk::open(snapshot_cache.path(), &project).unwrap();
+        let mut journal = Disk::open(journal_cache.path(), &project).unwrap();
+        let mut sample = 1u64;
+        let mut entries: BTreeMap<_, _> = (0..4200)
+            .map(|i| {
+                let path = PathBuf::from(format!("src/module{i:04}.py"));
+                let entry = Entry {
+                    digest: Sha256::digest(path.to_str().unwrap()).into(),
+                    filter: (0..FILTER_WORDS)
+                        .map(|_| {
+                            sample = sample.wrapping_mul(6364136223846793005).wrapping_add(1);
+                            sample
+                        })
+                        .collect(),
+                    ast: None,
+                };
+                (path, entry)
+            })
+            .collect();
+        snapshot.save_snapshot(&entries).unwrap();
+        journal.save(&entries, &BTreeSet::new()).unwrap();
+        let snapshot_bytes = fs::metadata(snapshot.dir.join("symbols.json"))
+            .unwrap()
+            .len();
+        let iterations = 2 * MAX_JOURNAL_RECORDS + 1;
+        let mut changed = BTreeSet::new();
+        for n in [1, 4] {
+            journal.save_snapshot(&entries).unwrap();
+            changed.extend((0..n).map(|i| PathBuf::from(format!("src/module{i:04}.py"))));
+            let mut snapshot_times = Vec::new();
+            let mut journal_times = Vec::new();
+            for revision in 0..iterations {
+                for path in &changed {
+                    entries.get_mut(path).unwrap().digest =
+                        Sha256::digest([n as u8, revision as u8]).into();
+                }
+                let journal_first = revision % 2 == 0;
+                for use_journal in [journal_first, !journal_first] {
+                    let start = Instant::now();
+                    if use_journal {
+                        journal.save(&entries, &changed).unwrap();
+                        journal_times.push(start.elapsed().as_secs_f64() * 1000.0);
+                    } else {
+                        snapshot.save_snapshot(&entries).unwrap();
+                        snapshot_times.push(start.elapsed().as_secs_f64() * 1000.0);
+                    }
+                }
+            }
+            snapshot_times.sort_by(f64::total_cmp);
+            journal_times.sort_by(f64::total_cmp);
+            let snapshot_ms = snapshot_times[iterations / 2];
+            let journal_ms = journal_times[iterations / 2];
+            let record_bytes = fs::metadata(journal.record_path(journal.revision))
+                .unwrap()
+                .len();
+            println!("{iterations} edits of {n} files with periodic compaction: {snapshot_bytes} bytes, full rewrite median {snapshot_ms:.3} ms; {record_bytes} bytes, delta median {journal_ms:.3} ms");
+            println!(
+                "{:.2}% lower median, {:.2}% lower total persistence time",
+                100.0 * (1.0 - journal_ms / snapshot_ms),
+                100.0
+                    * (1.0
+                        - journal_times.iter().sum::<f64>() / snapshot_times.iter().sum::<f64>())
+            );
+        }
+        drop(journal);
+        let reopened = Disk::open(journal_cache.path(), &project)
+            .unwrap()
+            .load(&project)
+            .unwrap();
+        assert_eq!(reopened.len(), entries.len());
+        for path in changed {
+            assert_eq!(reopened[&path].digest, entries[&path].digest);
+        }
     }
     #[test]
     fn explicit_source_scope_and_ignore_rules() {

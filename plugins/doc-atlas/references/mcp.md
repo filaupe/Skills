@@ -8,15 +8,18 @@ Execute os scripts `scripts/register-mcp.ps1` ou `scripts/register-mcp.sh` da in
 
 ## Ferramenta principal
 
-`project_context` combina até oito itens por grupo: `queries` para assuntos documentais, `symbols` para identificadores reais, `files` para mapas sintáticos, `changed` para impacto em documentos, `audit_index` para auditar o hub e `sections` para seções conhecidas. Use somente grupos pertinentes. `max_chars` padrão adaptativo 1200–4000 conforme o número de itens, ajustado ao intervalo 256–12000. Use tópicos curtos no idioma do projeto (por exemplo, `inventory storage`, não a pergunta completa em português se os documentos estão em inglês). A busca continua lexical, com vocabulário técnico PT/EN limitado por conceito. Use `request` para uma pergunta natural em vez de campos estruturados; consultas inequívocas com caminhos/identificadores explícitos podem ser roteadas. `expand: true` amplia para até dois candidatos por tópico e três por símbolo, orçamento padrão 2400–8000. Resultados parciais e coincidências bilíngues não comprovam relevância semântica. Confira cada evidência e refine apenas consultas insuficientes. O orçamento é repartido pelos grupos e pelas consultas; a saída indica truncamento. O servidor retorna evidências limitadas, não interpretações garantidas. Veja [adoção](adocao.md) e [ativação](ativacao.md).
+`project_context` combina até oito itens por grupo: `queries` para assuntos documentais, `symbols` para identificadores reais, `files` para mapas sintáticos, `changed` para impacto, `audit_index` para auditar o hub e `sections` para seções conhecidas. Para conferir código e documentação, envie assuntos e identificadores na mesma chamada. `request` aceita uma pergunta natural e encaminha identificadores reconhecíveis; uma consulta documental sobre valor padrão também pode inferir um identificador explícito para código. Quando faltam identificadores, a resposta solicita `symbols` ou `files`. Um grupo inválido é sinalizado sem descartar evidências dos demais grupos válidos. A busca lexical relaxa consultas extensas quando necessário e sinaliza termos que não aparecem no trecho: refine apenas esses pontos. Confira coincidências parciais e bilíngues, pois não comprovam relevância semântica.
+
+`max_chars` padrão adaptativo 1200–4000, limitado a 256–12000; o orçamento é dividido entre grupos e consultas. `expand: true` amplia candidatos, com orçamento padrão 2400–8000. Resultados podem ser truncados e não garantem interpretação; prefira assuntos curtos nos termos do projeto. Veja [adoção](adocao.md) e [ativação](ativacao.md).
 
 A busca de símbolos usa índice lexical incremental e cache de declarações por conteúdo. `source_scopes` limita a descoberta a diretórios de código conhecidos. Resultados ambíguos indicam necessidade de qualificação; o cache de símbolos pode persistir com `--cache-dir` privado. Veja [código e impacto](codigo-e-impacto.md).
 
 ## Compatibilidade e operações especializadas
 
+- `setup-status`: verificação somente leitura do schema, guia, hub e README; aceita `index` e `scopes` opcionais e retorna `up_to_date`, `needs_setup` ou `blocked`.
 - `retrieve_docs`: queries (1–8), scopes, limit_per_query (1–3), related (0–2), max_chars.
 - `read_sections`: sections (1–8 objetos file, heading/anchor ou start_line, max_lines), scopes, max_chars.
-- `audit_docs`: index (padrão docs/README.md), scopes, max_issues (ajustado a 1–100), max_chars.
+- `audit_docs`: index (padrão docs/README.md), scopes, max_issues (ajustado a 1–100), max_chars (ajustado a 256–12000).
 - `related_docs`: file, anchor, scopes, limit, max_chars; vínculos explícitos.
 - `code_symbols`: files conhecidos, limit, max_chars.
 - `impact_docs`: changed, scopes, depth, limit, max_chars; candidatos a revisão.

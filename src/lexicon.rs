@@ -150,6 +150,17 @@ const NOISE: &[&str] = &[
     "conforme",
     "explain",
     "explique",
+    "compare",
+    "comparar",
+    "comparacao",
+    "code",
+    "codigo",
+    "source",
+    "fonte",
+    "implementation",
+    "implementacao",
+    "class",
+    "classe",
 ];
 #[derive(Clone, Debug)]
 pub struct Concept {

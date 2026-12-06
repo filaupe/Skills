@@ -58,7 +58,7 @@ No projeto a adotar, invoque:
 Use $doc-atlas-setup para adotar ou atualizar este projeto.
 ```
 
-A invocação explícita sem tarefa mais restrita inicia o setup: identifica o hub, cria somente documentação sustentada por fatos reais, organiza ou migra schema legado para schema 2, instala ou atualiza um único guia persistente no AGENTS.md raiz e insere o link no README. Preserva instruções personalizadas, fatos e autoria; valida antes e depois da migração. Reexecutar uma adoção correta não deve regravar arquivos. Consultas e auditorias somente leitura nunca iniciam setup.
+A invocação explícita sem tarefa mais restrita começa por `docatlas setup-status --root .` ou pelo MCP `setup-status`. Com `up_to_date`, a skill encerra após verificar schema 2, hub, AGENTS.md e README. Quando há ajustes, a adoção organiza ou migra a documentação, instala ou atualiza o guia no AGENTS.md e integra o link no README. O fluxo preserva instruções personalizadas, fatos e autoria e valida antes e depois da migração. Consultas e auditorias somente leitura nunca iniciam setup.
 
 | Operação | Exemplo |
 | --- | --- |

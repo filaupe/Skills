@@ -89,7 +89,7 @@ fn mcp_handshake_batch_audit_and_scope() {
     );
     session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     let tools = session.request(2, "tools/list", json!({}));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 8);
     let result = session.request(3, "tools/call", json!({"name":"retrieve_docs","arguments":{"queries":["alpha-code","beta-code"],"max_chars":1500}}));
     let evidence = result["result"]["content"][0]["text"].as_str().unwrap();
     assert!(
@@ -298,6 +298,267 @@ fn project_context_locates_unknown_source_and_documentation_together() {
 }
 
 #[test]
+fn natural_mixed_request_returns_documentation_and_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("docs/session.md"),
+        "# Session TTL\n\nSession TTL is 30 minutes.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/session.py"),
+        "class SessionPolicy:\n    ttl = 30\n",
+    )
+    .unwrap();
+    let mut s = Session::start(&root);
+    s.request(1,"initialize",json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}));
+    s.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let r = s.request(2, "tools/call", json!({"name":"project_context","arguments":{"request":"Compare session TTL na documentação com a implementação da classe SessionPolicy", "max_chars":4000}}));
+    let body = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        body.contains("docs/session.md") && body.contains("30 minutes"),
+        "{body}"
+    );
+    assert!(
+        body.contains("src/session.py") && body.contains("SessionPolicy"),
+        "{body}"
+    );
+    for (id, request) in [
+        (
+            3,
+            "Compare session TTL in documentation and source for SessionPolicy",
+        ),
+        (
+            4,
+            "Compare session TTL na documentação e fonte de SessionPolicy",
+        ),
+    ] {
+        let r = s.request(
+            id,
+            "tools/call",
+            json!({"name":"project_context","arguments":{"request":request,"max_chars":4000}}),
+        );
+        let body = r["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            body.contains("docs/session.md") && body.contains("30 minutes"),
+            "{body}"
+        );
+        assert!(
+            body.contains("src/session.py") && body.contains("SessionPolicy"),
+            "{body}"
+        );
+    }
+    let r = s.request(5, "tools/call", json!({"name":"project_context","arguments":{"request":"Compare session TTL documentation and source src/session.py","max_chars":4000}}));
+    let body = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        body.contains("docs/session.md")
+            && body.contains("src/session.py")
+            && body.contains("SessionPolicy"),
+        "{body}"
+    );
+    let r = s.request(6, "tools/call", json!({"name":"project_context","arguments":{"request":"Locate the class SessionPolicy in code, not documentation","max_chars":4000}}));
+    let body = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        body.contains("src/session.py") && !body.contains("DOCUMENTATION"),
+        "{body}"
+    );
+    let r = s.request(7, "tools/call", json!({"name":"project_context","arguments":{"queries":["session TTL","SessionPolicy default value"],"max_chars":4000}}));
+    let body = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        body.contains("docs/session.md")
+            && body.contains("src/session.py")
+            && body.contains("SessionPolicy"),
+        "{body}"
+    );
+    let r = s.request(8, "tools/call", json!({"name":"project_context","arguments":{"queries":["session código TTL"],"max_chars":4000}}));
+    let body = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        body.contains("docs/session.md") && body.contains("30 minutes"),
+        "{body}"
+    );
+    let r = s.request(9, "tools/call", json!({"name":"project_context","arguments":{"queries":["session TTL","default AUTH_01 AUTH_02 AUTH_03 AUTH_04 AUTH_05 AUTH_06 AUTH_07 AUTH_08 AUTH_09"],"max_chars":4000}}));
+    assert_eq!(r["result"]["isError"], false, "{r}");
+    let body = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        body.contains("docs/session.md") && body.contains("additional inferred items omitted"),
+        "{body}"
+    );
+    let r = s.request(10, "tools/call", json!({"name":"project_context","arguments":{"queries":["Locate the class SessionPolicy in code, not documentation"],"max_chars":4000}}));
+    let body = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        body.contains("src/session.py") && !body.contains("DOCUMENTATION"),
+        "{body}"
+    );
+    let r = s.request(11, "tools/call", json!({"name":"project_context","arguments":{"queries":["Search code, not documentation"]}}));
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert!(
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("symbols or paths in files"),
+        "{r}"
+    );
+}
+
+#[test]
+fn multi_term_partial_evidence_identifies_missing_terms() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::write(
+        root.join("docs/session.md"),
+        "# Session TTL validation\n\nSession TTL validation is 30 minutes.\n",
+    )
+    .unwrap();
+    let mut s = Session::start(&root);
+    s.request(1,"initialize",json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}));
+    s.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let r = s.request(2, "tools/call", json!({"name":"project_context","arguments":{"queries":["session TTL validation retry nonexistent"],"max_chars":2000}}));
+    let body = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        body.contains("docs/session.md") && body.contains("30 minutes"),
+        "{body}"
+    );
+    assert!(
+        body.contains("partial") && body.contains("retry") && body.contains("nonexistent"),
+        "{body}"
+    );
+}
+
+#[test]
+fn catalog_match_does_not_hide_missing_terms_in_returned_excerpt() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::write(root.join("docs/README.md"), "---\ndocumentation_schema: 2\n---\n\n# Docs\n\n<!-- doc-atlas:index -->\n| Assunto | Quando consultar | Documento / seção |\n| --- | --- | --- |\n| session policy | session policy | [Other](other.md) |\n<!-- /doc-atlas:index -->\n").unwrap();
+    fs::write(
+        root.join("docs/other.md"),
+        "# Other\n\nUnrelated evidence.\n",
+    )
+    .unwrap();
+    let mut s = Session::start(&root);
+    s.request(1,"initialize",json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}));
+    s.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let r = s.request(2, "tools/call", json!({"name":"project_context","arguments":{"queries":["session policy"],"max_chars":2000}}));
+    let body = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        body.contains("docs/other.md") && body.contains("Unrelated evidence"),
+        "{body}"
+    );
+    assert!(
+        body.contains("not in excerpt") && body.contains("session"),
+        "{body}"
+    );
+}
+
+#[test]
+fn mixed_request_without_identifiers_reports_missing_source_evidence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::write(
+        root.join("docs/session.md"),
+        "# Session TTL\n\nSession TTL is 30 minutes.\n",
+    )
+    .unwrap();
+    let mut s = Session::start(&root);
+    s.request(1,"initialize",json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}));
+    s.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let r = s.request(2, "tools/call", json!({"name":"project_context","arguments":{"request":"Compare session TTL no código e documentação", "max_chars":2000}}));
+    let body = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        body.contains("docs/session.md") && body.contains("30 minutes"),
+        "{body}"
+    );
+    assert!(
+        body.contains("source evidence") && body.contains("symbols") && body.contains("files"),
+        "{body}"
+    );
+}
+
+#[test]
+fn setup_status_mcp_matches_cli_without_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    fs::create_dir_all(root.join("docs")).unwrap();
+    let guide = include_str!("../plugins/doc-atlas/references/adocao.md");
+    let guide = &guide[guide.find("<!-- doc-atlas:agents -->").unwrap()..];
+    let end =
+        guide.find("<!-- /doc-atlas:agents -->").unwrap() + "<!-- /doc-atlas:agents -->".len();
+    let agents = &guide[..end];
+    let hub = "---\ndocumentation_schema: 2\n---\n\n# Docs\n\n<!-- doc-atlas:index -->\n| Assunto | Quando consultar | Documento / seção |\n| --- | --- | --- |\n| Session | TTL | [Session](session.md) |\n<!-- /doc-atlas:index -->\n";
+    fs::write(root.join("AGENTS.md"), agents).unwrap();
+    fs::write(
+        root.join("README.md"),
+        "# Project\n\n[Docs](docs/README.md)\n",
+    )
+    .unwrap();
+    fs::write(root.join("docs/README.md"), hub).unwrap();
+    fs::write(
+        root.join("docs/session.md"),
+        "# Session\n\nTTL is 30 minutes.\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_docatlas"))
+        .args(["setup-status", "--root"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let cli: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut s = Session::start(&root);
+    s.request(1,"initialize",json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}));
+    s.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let r = s.request(
+        2,
+        "tools/call",
+        json!({"name":"setup-status","arguments":{}}),
+    );
+    let body = r["result"]["content"][0]["text"].as_str().unwrap();
+    let mcp: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(mcp, cli);
+    assert_eq!(mcp["status"], "up_to_date", "{body}");
+    let scoped = s.request(
+        3,
+        "tools/call",
+        json!({"name":"setup-status","arguments":{"index":"docs/README.md","scopes":["docs"]}}),
+    );
+    let scoped: Value =
+        serde_json::from_str(scoped["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(scoped, cli);
+    let outside = s.request(
+        4,
+        "tools/call",
+        json!({"name":"setup-status","arguments":{"index":"../outside.md"}}),
+    );
+    assert!(
+        outside.get("error").is_some() || outside["result"]["isError"] == true,
+        "{outside}"
+    );
+    let extra = s.request(
+        5,
+        "tools/call",
+        json!({"name":"setup-status","arguments":{"root":".."}}),
+    );
+    assert!(
+        extra.get("error").is_some() || extra["result"]["isError"] == true,
+        "{extra}"
+    );
+    assert_eq!(fs::read_to_string(root.join("AGENTS.md")).unwrap(), agents);
+    assert_eq!(
+        fs::read_to_string(root.join("docs/README.md")).unwrap(),
+        hub
+    );
+}
+
+#[test]
 fn context_handles_audit_and_impact_without_internal_limits() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("project");
@@ -343,4 +604,29 @@ fn context_handles_audit_and_impact_without_internal_limits() {
         .as_str()
         .unwrap()
         .contains("max_issues adjusted to 100"));
+    let r = s.request(4, "tools/call", json!({"name":"project_context","arguments":{"changed":["src/Service.cs"],"symbols":["src/Service.cs"],"max_chars":4000}}));
+    assert_eq!(r["result"]["isError"], false, "{r}");
+    let body = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        body.contains("DOCUMENTATION IMPACT") && body.contains("docs/contract.md"),
+        "{body}"
+    );
+    assert!(
+        body.contains("SOURCE SYMBOLS")
+            && body.contains("unavailable")
+            && body.contains("symbol names")
+            && body.contains("files"),
+        "{body}"
+    );
+    let r = s.request(
+        5,
+        "tools/call",
+        json!({"name":"audit_docs","arguments":{"max_chars":20000}}),
+    );
+    assert_eq!(r["result"]["isError"], false, "{r}");
+    let body = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        body.contains("max_chars adjusted to 12000") && body.chars().count() <= 12000,
+        "{body}"
+    );
 }

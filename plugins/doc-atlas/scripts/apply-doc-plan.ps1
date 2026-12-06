@@ -93,7 +93,7 @@ function Validate([string]$root,$p){
   $guide=ResolveFile $root 'AGENTS.md'
   if(!(Test-Path -LiteralPath $guide -PathType Leaf)){throw 'Integration must install AGENTS.md'}
   $text=[IO.File]::ReadAllText($guide)
-  if(([regex]::Matches($text,'<!-- doc-atlas:agents -->')).Count -ne 1 -or ([regex]::Matches($text,'<!-- /doc-atlas:agents -->')).Count -ne 1 -or $text.IndexOf('<!-- /doc-atlas:agents -->') -le $text.IndexOf('<!-- doc-atlas:agents -->') -or !$text.Contains('<!-- doc-atlas:guide-version: 5 -->') -or !$text.Contains('project_context')){throw 'Integration guide missing or duplicated'}
+  if(([regex]::Matches($text,'<!-- doc-atlas:agents -->')).Count -ne 1 -or ([regex]::Matches($text,'<!-- /doc-atlas:agents -->')).Count -ne 1 -or $text.IndexOf('<!-- /doc-atlas:agents -->') -le $text.IndexOf('<!-- doc-atlas:agents -->') -or !$text.Contains('<!-- doc-atlas:guide-version: 6 -->') -or !$text.Contains('project_context')){throw 'Integration guide missing or duplicated'}
   return
  }
  $args=@('validate','--root',$root,'--index',[string]$p.index,'--max-issues','10000')

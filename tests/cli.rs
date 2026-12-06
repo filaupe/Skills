@@ -1297,6 +1297,203 @@ fn run_diagnostics(args: &[&str]) -> Output {
         .unwrap()
 }
 
+fn setup_guide(hub: &str) -> String {
+    let adoption = include_str!("../plugins/doc-atlas/references/adocao.md");
+    let start = "<!-- doc-atlas:agents -->";
+    let end = "<!-- /doc-atlas:agents -->";
+    let body = adoption
+        .split_once(start)
+        .unwrap()
+        .1
+        .split_once(end)
+        .unwrap()
+        .0;
+    format!("{start}{body}{end}\n").replace("(docs/README.md)", &format!("({hub})"))
+}
+
+#[test]
+fn setup_status_is_read_only_and_requires_each_check() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let hub = index(&[("Auth", "auth.md")], Some(2));
+    let guide = setup_guide("docs/README.md");
+    let readme = "# Project\n\n[Docs](./docs/README.md)\n";
+    let check = || data(&run(root, "setup-status", &[]));
+
+    assert_eq!(check()["status"], "needs_setup");
+    put(root, "docs/README.md", &hub);
+    put(root, "docs/auth.md", "# Auth");
+    put(root, "AGENTS.md", &guide);
+    put(root, "README.md", readme);
+
+    let out = run(root, "setup-status", &[]);
+    let complete = data(&out);
+    assert!(out.status.success());
+    assert_eq!(complete["status"], "up_to_date");
+    assert_eq!(complete["changes_required"], false);
+    assert_eq!(complete["schema"], "valid");
+    assert_eq!(complete["agents"], "current");
+    assert_eq!(complete["readme"], "integrated");
+    assert_eq!(complete["hub_status"], "valid");
+    assert!(out.stdout.len() < 500);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 3);
+    assert_eq!(
+        fs::read(root.join("docs/README.md")).unwrap(),
+        hub.as_bytes()
+    );
+    assert_eq!(fs::read(root.join("AGENTS.md")).unwrap(), guide.as_bytes());
+    assert_eq!(fs::read(root.join("README.md")).unwrap(), readme.as_bytes());
+    assert_eq!(fs::read(root.join("docs/auth.md")).unwrap(), b"# Auth");
+
+    put(root, "README.md", "![Not navigation](docs/README.md)");
+    assert_eq!(check()["readme"], "missing_link");
+    assert_eq!(check()["status"], "needs_setup");
+    put(
+        root,
+        "README.md",
+        "[Invalid anchor](docs/README.md#missing)",
+    );
+    assert_eq!(check()["readme"], "missing_link");
+    put(root, "README.md", readme);
+
+    put(
+        root,
+        "AGENTS.md",
+        guide.replace("guide-version: 6", "guide-version: 5"),
+    );
+    assert_eq!(check()["agents"], "outdated");
+    assert_eq!(check()["status"], "needs_setup");
+    put(root, "AGENTS.md", format!("~~~markdown\n{guide}~~~\n"));
+    assert_eq!(check()["agents"], "missing_guide");
+    put(root, "AGENTS.md", format!("{guide}{guide}"));
+    assert_eq!(check()["status"], "blocked");
+    put(
+        root,
+        "AGENTS.md",
+        guide.replace("guide-version: 6", "guide-version: 99"),
+    );
+    assert_eq!(check()["status"], "blocked");
+    put(root, "AGENTS.md", guide.replace("`symbols`", "`other`"));
+    assert_eq!(check()["agents"], "incomplete_guide");
+    let bare_guide = "<!-- doc-atlas:agents -->\n<!-- doc-atlas:guide-version: 6 -->\n\n`project_context`, `queries`, `symbols`, `changed`, `audit_index`, `docatlas context --brief` and [docs](docs/README.md).\n\n<!-- /doc-atlas:agents -->";
+    put(root, "AGENTS.md", bare_guide);
+    assert_eq!(check()["agents"], "incomplete_guide");
+
+    let english_guide = "<!-- doc-atlas:agents -->\n<!-- doc-atlas:guide-version: 6 -->\n## DocAtlas\n\n- **Required:** call `project_context` first for unknown topics or code, multiple files, code and docs, impact or audit.\n- Batch documentation topics in `queries` and code identifiers in `symbols` in the same call. Use `changed` for impact and `audit_index` for audits.\n- **Required fallback:** if MCP fails, use `docatlas context --brief`, then the [hub](docs/README.md).\n- **Exceptions:** general questions, simple known paths and sufficient context.\n<!-- /doc-atlas:agents -->";
+    put(root, "AGENTS.md", english_guide.replace(" first", " later"));
+    assert_eq!(check()["agents"], "incomplete_guide");
+    put(
+        root,
+        "AGENTS.md",
+        english_guide.replace("call `project_context`", "never call `project_context`"),
+    );
+    assert_eq!(check()["agents"], "incomplete_guide");
+    put(
+        root,
+        "AGENTS.md",
+        english_guide.replace(", code and docs, impact or audit", ""),
+    );
+    assert_eq!(check()["agents"], "incomplete_guide");
+    put(
+        root,
+        "AGENTS.md",
+        english_guide.replace("in the same call", "in different calls"),
+    );
+    assert_eq!(check()["agents"], "incomplete_guide");
+    for altered in [
+        english_guide.replace("- Batch", "- Never batch"),
+        english_guide.replace("use `docatlas context", "never use `docatlas context"),
+        guide.replace("agrupe fatos documentais", "não agrupe fatos documentais"),
+        guide.replace("use `docatlas context", "não use `docatlas context"),
+    ] {
+        put(root, "AGENTS.md", altered);
+        assert_eq!(check()["agents"], "incomplete_guide");
+    }
+    put(root, "AGENTS.md", english_guide);
+    assert_eq!(check()["status"], "up_to_date");
+
+    let legacy = "## Documentação\n\n- Use [docs](docs/README.md) como índice documental único.\n- Escolha o assunto no índice.\n- Consulte relacionados e acervos somente quando necessários.\n- Atualize esta seção somente quando mudar a política documental.\n\n";
+    put(root, "AGENTS.md", format!("{legacy}{guide}"));
+    assert_eq!(check()["agents"], "duplicate_legacy_guide");
+    put(
+        root,
+        "AGENTS.md",
+        format!("~~~markdown\n{legacy}~~~\n\n{guide}"),
+    );
+    assert_eq!(check()["status"], "up_to_date");
+    put(root, "AGENTS.md", &guide);
+
+    put(
+        root,
+        "docs/README.md",
+        index(&[("Auth", "auth.md")], Some(99)),
+    );
+    assert_eq!(check()["status"], "blocked");
+    assert_eq!(check()["schema"], "future");
+    put(root, "docs/README.md", &hub);
+    put(root, "docs/auth.md", "# Auth\n\n[Broken](missing.md)");
+    let invalid = check();
+    assert_eq!(invalid["status"], "needs_setup");
+    assert_eq!(invalid["hub_status"], "invalid");
+    assert_eq!(invalid["error_counts"]["broken_link"], 1);
+}
+
+#[test]
+fn setup_status_resolves_the_managed_hub_and_accepts_explicit_scopes() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    put(root, "AGENTS.md", setup_guide("handbook/start.md"));
+    put(root, "README.md", "[Handbook](handbook/start.md)");
+    put(
+        root,
+        "handbook/start.md",
+        index(&[("API", "../api/docs/auth.md")], Some(2)),
+    );
+    put(root, "api/docs/auth.md", "# Auth");
+
+    let implicit = data(&run(root, "setup-status", &[]));
+    assert_eq!(implicit["hub"], "handbook/start.md");
+    assert_eq!(implicit["status"], "needs_setup");
+    let scoped = data(&run(
+        root,
+        "setup-status",
+        &["--scope", "handbook", "--scope", "api/docs"],
+    ));
+    assert_eq!(scoped["status"], "up_to_date");
+
+    put(root, "handbook/start.md", index(&[], Some(2)));
+    fs::create_dir(root.join("empty")).unwrap();
+    let wrong_scope = data(&run(root, "setup-status", &["--scope", "empty"]));
+    assert_eq!(wrong_scope["hub_status"], "outside_scope");
+    assert_eq!(wrong_scope["status"], "needs_setup");
+
+    put(root, ".gitignore", "handbook/start.md\n");
+    assert_eq!(
+        data(&run(root, "setup-status", &[]))["hub_status"],
+        "ignored_or_unsafe"
+    );
+}
+
+#[test]
+fn setup_status_supports_the_readme_as_the_hub() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    put(root, "AGENTS.md", setup_guide("README.md"));
+    put(
+        root,
+        "README.md",
+        index(&[("Contract", "contract.md")], Some(2)),
+    );
+    put(root, "contract.md", "# Contract");
+    let complete = data(&run(root, "setup-status", &[]));
+    assert_eq!(complete["status"], "up_to_date", "{complete}");
+
+    let guide = setup_guide("README.md");
+    put(root, "AGENTS.md", format!("{guide}\n[Broken](missing.md)"));
+    let report = data(&run(root, "setup-status", &[]));
+    assert_eq!(report["error_counts"]["broken_link"], 1);
+}
+
 #[test]
 fn setup_diagnostics_are_bounded_and_keep_global_counts() {
     let d = TempDir::new().unwrap();

@@ -94,15 +94,33 @@ fn declaration(n: Node<'_>) -> Option<&'static str> {
         | "constructor_declaration"
         | "local_function_statement" => "method",
         "property_declaration" => "property",
-        "variable_declarator"
-            if n.child_by_field_name("value").is_some_and(|v| {
+        "variable_declarator" => {
+            if let Some(field) = n
+                .parent()
+                .and_then(|declaration| declaration.parent())
+                .filter(|node| node.kind() == "field_declaration")
+            {
+                let mut cursor = field.walk();
+                if field.named_children(&mut cursor).any(|child| {
+                    child.kind() == "modifier"
+                        && child
+                            .child(0)
+                            .is_some_and(|keyword| keyword.kind() == "const")
+                }) {
+                    "constant"
+                } else {
+                    "field"
+                }
+            } else if n.child_by_field_name("value").is_some_and(|value| {
                 matches!(
-                    v.kind(),
+                    value.kind(),
                     "arrow_function" | "function_expression" | "generator_function"
                 )
-            }) =>
-        {
-            "function"
+            }) {
+                "function"
+            } else {
+                return None;
+            }
         }
         _ => return None,
     })
@@ -382,6 +400,33 @@ mod tests {
             );
             assert!(!r.imports.is_empty(), "{file}");
         }
+    }
+    #[test]
+    fn csharp_field_declarators_are_qualified_and_ignore_local_names() {
+        let report = parse(
+            Path::new("limits.cs"),
+            "namespace Billing;\nclass Policy {\n    public const int DefaultLimit = 481, Maximum = 500;\n    private int configured = DefaultLimit, retries;\n    void Configure() { const int LocalLimit = Maximum; configured = LocalLimit; }\n}\n",
+            30,
+        )
+        .unwrap();
+        assert!(!report.parse_errors);
+        for (name, kind, line) in [
+            ("DefaultLimit", "constant", 3),
+            ("Maximum", "constant", 3),
+            ("configured", "field", 4),
+            ("retries", "field", 4),
+        ] {
+            let mut matches = report.symbols.iter().filter(|symbol| symbol.name == name);
+            let symbol = matches.next().unwrap_or_else(|| panic!("missing {name}"));
+            assert_eq!(symbol.qualified_name, format!("Billing.Policy.{name}"));
+            assert_eq!(symbol.kind, kind);
+            assert_eq!((symbol.start_line, symbol.end_line), (line, line));
+            assert!(matches.next().is_none(), "duplicate {name}");
+        }
+        assert!(report
+            .symbols
+            .iter()
+            .all(|symbol| symbol.name != "LocalLimit"));
     }
     #[test]
     fn ignores_are_applied_and_comments_not_declarations() {

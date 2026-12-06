@@ -8,6 +8,8 @@ pub enum Intent {
     Audit(Option<String>),
     Symbols(Vec<String>),
     Files(Vec<String>),
+    MixedSymbols(Vec<String>),
+    MixedFiles(Vec<String>),
 }
 fn tokens(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| {
@@ -42,14 +44,30 @@ fn path_tokens(text: &str) -> Result<Vec<String>, String> {
     }
     Ok(paths.into_iter().collect())
 }
-pub fn infer(text: &str) -> Result<Option<Intent>, String> {
-    if text.trim().is_empty() || text.chars().count() > 1000 {
-        return Err("request must contain 1 to 1000 characters".into());
-    }
-    let normalized = find::normalize(text);
+fn docs_negated(normalized: &str) -> bool {
+    [
+        "not documentation",
+        "not the documentation",
+        "without documentation",
+        "not docs",
+        "without docs",
+        "nao documentacao",
+        "nao a documentacao",
+        "nao na documentacao",
+        "nao pela documentacao",
+        "sem documentacao",
+        "nao docs",
+        "sem docs",
+    ]
+    .iter()
+    .any(|phrase| normalized.contains(phrase))
+}
+pub fn excludes_docs(text: &str) -> bool {
+    docs_negated(&find::normalize(text))
+}
+fn wants_docs(normalized: &str) -> bool {
     let words: BTreeSet<_> = normalized.split_whitespace().collect();
-    let has = |terms: &[&str]| terms.iter().any(|s| words.contains(s));
-    let docs = has(&[
+    [
         "docs",
         "doc",
         "document",
@@ -59,7 +77,72 @@ pub fn infer(text: &str) -> Result<Option<Intent>, String> {
         "documentos",
         "documentacao",
         "markdown",
-    ]);
+    ]
+    .iter()
+    .any(|w| words.contains(w))
+        && !docs_negated(normalized)
+}
+pub fn needs_source(text: &str) -> bool {
+    let normalized = find::normalize(text);
+    let words: BTreeSet<_> = normalized.split_whitespace().collect();
+    wants_docs(&normalized)
+        && [
+            "code",
+            "codigo",
+            "source",
+            "fonte",
+            "implementation",
+            "implementacao",
+        ]
+        .iter()
+        .any(|w| words.contains(w))
+}
+pub fn implicit_symbols(text: &str) -> Vec<String> {
+    let normalized = find::normalize(text);
+    if !normalized
+        .split_whitespace()
+        .any(|w| matches!(w, "default" | "defaults" | "padrao" | "padroes"))
+    {
+        return Vec::new();
+    }
+    let mut names = BTreeSet::new();
+    for raw in tokens(text) {
+        let likely = (raw.chars().any(char::is_lowercase)
+            && raw.chars().skip(1).any(char::is_uppercase))
+            || raw.contains('_')
+            || raw.contains("::");
+        if likely
+            && raw.chars().count() <= 160
+            && raw
+                .rsplit(['.', ':'])
+                .find(|part| !part.is_empty())
+                .is_some_and(|part| part.chars().count() >= 2)
+            && raw
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphabetic() || c == '_')
+            && raw
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '$'))
+            && !scope::markdown(Path::new(raw))
+            && !code::supported(Path::new(raw))
+        {
+            names.insert(raw.to_owned());
+            if names.len() > 8 {
+                break;
+            }
+        }
+    }
+    names.into_iter().collect()
+}
+pub fn infer(text: &str) -> Result<Option<Intent>, String> {
+    if text.trim().is_empty() || text.chars().count() > 1000 {
+        return Err("request must contain 1 to 1000 characters".into());
+    }
+    let normalized = find::normalize(text);
+    let words: BTreeSet<_> = normalized.split_whitespace().collect();
+    let has = |terms: &[&str]| terms.iter().any(|s| words.contains(s));
+    let docs = wants_docs(&normalized);
     let impact = has(&[
         "impact",
         "impacts",
@@ -136,6 +219,10 @@ pub fn infer(text: &str) -> Result<Option<Intent>, String> {
         "definido",
         "implementation",
         "implementacao",
+        "code",
+        "codigo",
+        "source",
+        "fonte",
     ]);
     if !(docs && impact || audit || code_intent) {
         return Ok(None);
@@ -175,7 +262,11 @@ pub fn infer(text: &str) -> Result<Option<Intent>, String> {
             "metodos",
         ]);
         if map && !source.is_empty() {
-            return Ok(Some(Intent::Files(source)));
+            return Ok(Some(if docs {
+                Intent::MixedFiles(source)
+            } else {
+                Intent::Files(source)
+            }));
         }
         let mut names = BTreeSet::new();
         let mut after_marker = false;
@@ -185,12 +276,25 @@ pub fn infer(text: &str) -> Result<Option<Intent>, String> {
                 lower.as_str(),
                 "classe"
                     | "class"
+                    | "classes"
                     | "funcao"
                     | "function"
+                    | "funcoes"
+                    | "functions"
                     | "metodo"
                     | "method"
+                    | "metodos"
+                    | "methods"
                     | "symbol"
                     | "simbolo"
+                    | "symbols"
+                    | "simbolos"
+                    | "declaration"
+                    | "declaracao"
+                    | "declarations"
+                    | "declaracoes"
+                    | "constructor"
+                    | "construtor"
             );
             let valid = raw
                 .chars()
@@ -201,9 +305,14 @@ pub fn infer(text: &str) -> Result<Option<Intent>, String> {
                     .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | ':'))
                 && raw.chars().count() >= 2
                 && raw.chars().count() <= 160;
-            let likely = raw.chars().skip(1).any(char::is_uppercase)
+            let likely = (raw.chars().any(char::is_lowercase)
+                && raw.chars().skip(1).any(char::is_uppercase))
                 || raw.contains('_')
-                || raw.contains("::");
+                || raw.contains("::")
+                || (!docs
+                    && raw.chars().any(char::is_alphabetic)
+                    && !raw.chars().any(char::is_lowercase));
+            let mut name_found = false;
             if valid
                 && !marker
                 && !scope::markdown(Path::new(raw))
@@ -211,14 +320,29 @@ pub fn infer(text: &str) -> Result<Option<Intent>, String> {
                 && (likely || (after_marker && raw.chars().next().is_some_and(char::is_uppercase)))
             {
                 names.insert(raw.to_owned());
+                name_found = true;
             }
-            after_marker = marker;
+            after_marker = marker
+                || (after_marker
+                    && (name_found || matches!(lower.as_str(), "and" | "e" | "or" | "ou")));
             if names.len() > 8 {
                 return Err("at most 8 source identifiers".into());
             }
         }
         if !names.is_empty() {
-            return Ok(Some(Intent::Symbols(names.into_iter().collect())));
+            let names = names.into_iter().collect();
+            return Ok(Some(if docs {
+                Intent::MixedSymbols(names)
+            } else {
+                Intent::Symbols(names)
+            }));
+        }
+        if !source.is_empty() {
+            return Ok(Some(if docs {
+                Intent::MixedFiles(source)
+            } else {
+                Intent::Files(source)
+            }));
         }
     }
     Ok(None)
@@ -248,7 +372,39 @@ mod tests {
             infer("Liste classes e metodos de src/Auth.cs").unwrap(),
             Some(Intent::Files(vec!["src/Auth.cs".into()]))
         );
+        assert_eq!(
+            infer(
+                "Compare session TTL na documentação com a implementação da classe SessionPolicy"
+            )
+            .unwrap(),
+            Some(Intent::MixedSymbols(vec!["SessionPolicy".into()]))
+        );
+        assert_eq!(
+            infer("Locate declarations for STOP and NOISE").unwrap(),
+            Some(Intent::Symbols(vec!["NOISE".into(), "STOP".into()]))
+        );
+        assert_eq!(
+            infer("Compare documentation and source for symbols STOP and NOISE").unwrap(),
+            Some(Intent::MixedSymbols(vec!["NOISE".into(), "STOP".into()]))
+        );
+        assert_eq!(
+            infer("Compare documentation about session and source src/Services/AuthService.cs")
+                .unwrap(),
+            Some(Intent::MixedFiles(vec![
+                "src/Services/AuthService.cs".into()
+            ]))
+        );
+        assert_eq!(
+            infer("Locate the class AuthService in code, not documentation").unwrap(),
+            Some(Intent::Symbols(vec!["AuthService".into()]))
+        );
         assert!(infer("Quais documentos sao afetados por ../outside.cs?").is_err());
         assert_eq!(infer("contrato de sessao").unwrap(), None);
+        assert_eq!(
+            implicit_symbols("TicketRetryLimit valor padrão efetivo"),
+            ["TicketRetryLimit"]
+        );
+        assert!(implicit_symbols("session TTL").is_empty());
+        assert!(implicit_symbols("configuração padrão _").is_empty());
     }
 }
