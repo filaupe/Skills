@@ -11,9 +11,11 @@ Use somente o executável empacotado com a skill. Nenhum download ou runtime ext
 
 Use o caminho absoluto real com `&` no PowerShell ou entre aspas no Unix. `--root` é o projeto, não o diretório da skill. WSL usa o binário Linux. Se indisponível ou bloqueado, use ferramentas nativas autorizadas; não instale nem contorne controles. SHA256SUMS permite verificar integridade da distribuição.
 
-## CLI 0.4
+## CLI
 
 `find --root . --query "assunto" --query "outro assunto" --brief` retorna trechos candidatos com caminhos e linhas, uma consulta independente por argumento. Ranking lexical usa palavras, frases, caminhos, cabeçalhos e rotas de índices; não é busca semântica nem resposta gerada. Usa uma varredura limitada de Markdown e segue apenas rotas locais dentro do inventário. `--limit` controla candidatos por consulta; `--max-chars` limita cada trecho; `--max-files` limita a varredura (padrão 2000; orçamento de leitura de 32 MiB). Refine escopo ou consulte uma seção se necessário.
+
+Para recuperação BM25 por seções use `find --indexed`; para relações use `relations --file docs/a.md --brief`. Veja [índice incremental e grafo](conhecimento.md). A busca MCP mantém um cache em memória; a CLI pontual pode continuar usando a varredura anterior.
 
 `search --root . --query "literal" --query "outro literal" --limit 5 --brief` encontra linhas literais numa única varredura. `section --file docs/a.md --heading "Título" --brief` aceita título sem distinção de maiúsculas e acentos latinos comuns; títulos ambíguos exigem `--anchor`. `--start-line`, `--max-lines` e `--max-chars` limitam a leitura. `headings`, `inventory`, `validate` e `bench` continuam disponíveis.
 

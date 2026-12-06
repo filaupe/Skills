@@ -51,6 +51,12 @@ pub fn find(result: &find::FindResult) {
         }
         for hit in &group.hits {
             println!("{}:{}-{}", safe(&hit.path), hit.start_line, hit.end_line);
+            if let Some(hint) = &hit.metadata_hint {
+                println!("[declared metadata match: {}]", safe(hint));
+            }
+            if let Some(relation) = &hit.relation_hint {
+                println!("[related evidence: {}]", safe(relation));
+            }
             println!("{}", safe(&hit.text));
             if hit.truncated {
                 println!("[excerpt limited]");

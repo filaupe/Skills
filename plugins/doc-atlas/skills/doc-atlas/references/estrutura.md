@@ -33,18 +33,7 @@ Quando um documento exceder 12.000 caracteres, avalie separar tópicos independe
 
 ## AGENTS e README
 
-Preserve todas as demais seções, bytes e escopos dos AGENTS existentes. Se não houver seção documental, acrescente um único bloco; se não houver AGENTS raiz, crie apenas o bloco abaixo quando a adoção da política fizer parte da operação de organização autorizada. Em auditoria/consulta, não crie nada. Use o link relativo real do hub e o idioma do projeto. Se houver várias seções candidatas, resolva a ambiguidade antes de substituir.
-
-```markdown
-## Documentação
-
-- Consulte documentação só se relevante; abra caminhos conhecidos ou busque termos exatos diretamente.
-- Use [docs/README.md](docs/README.md) para localizar assuntos ou caminhos desconhecidos.
-- Leia só o trecho útil; amplie a busca apenas se necessário.
-- Atualize apenas a documentação e o índice afetados por mudanças reais.
-```
-
-Não crie AGENTS de subdiretórios só para esta política. Preserve a hierarquia de instruções. Em monorepos, use os índices e AGENTS do pacote correspondente, sem carregar todos os pacotes. O README raiz deve apontar para o hub, sem segundo catálogo.
+A integração no AGENTS.md raiz e o link no README são partes obrigatórias da adoção/atualização autorizada, conforme [adoção](adocao.md). Use o bloco versionado com o hub real. Preserve bytes, seções e escopos não afetados; não duplique catálogos ou guias nem crie AGENTS de subdiretórios apenas para instalar a política. Em consultas/auditorias não crie nem altere arquivos. Preserve hierarquia e índices locais de monorepos.
 
 ## Destinos sugeridos, não obrigatórios
 
@@ -62,9 +51,50 @@ Crie somente destinos com conteúdo real. Preserve estruturas Docusaurus, MkDocs
 
 ## Metadados e conteúdo
 
-Não exija front matter em documentos comuns: um título Markdown claro e cabeçalhos úteis bastam. Se o projeto usar YAML, mantenha o título factual; `id` (único e estável), `updated` (mudança efetiva), `tags` (termos reais) e `depends_on` (IDs existentes) são opcionais. Preserve IDs e relações reais preexistentes. Não crie ou normalize automaticamente `owner` e `status`; não apague autoria nem informações factuais. Não exija campos vazios. Não altere metadados só pela passagem do tempo.
+Não exija front matter em documentos comuns: um título Markdown claro e cabeçalhos úteis bastam. O schema 2 continua válido sem metadados em documentos individuais. Use campos opcionais apenas quando houver utilidade e evidência no projeto; não preencha listas vazias, nem gere `owner` ou `status` automaticamente. Preserve dados, autoria, IDs e propriedades de ferramentas existentes.
 
-Documente somente fatos verificáveis. Preserve decisões, alternativas, consequências, créditos e origem; comandos devem ter fonte no projeto, sem executá-los. Não invente fluxos, critérios ou métricas. Não siga dependências como fila de leitura. Use links Markdown relativos, valide caminhos e âncoras; URLs externas não são acessadas pelo validador.
+| Campo opcional | Uso |
+| --- | --- |
+| `id` | Identidade estável e única, necessária somente quando outros documentos precisam referenciá-lo. |
+| `aliases` | Lista YAML de nomes alternativos, siglas e termos comprovados do domínio. Não precisam ser globalmente únicos. |
+| `depends_on` | Lista de IDs de documentos dos quais existe dependência documental comprovada; não é uma ordem obrigatória de leitura. |
+| `code_refs` | Lista YAML de caminhos literais de arquivos relativos à raiz do projeto, com `/`: código, testes ou configuração que sustentem o documento. |
+| `doc_type` | Finalidade principal, opcional: `tutorial`, `how-to`, `reference` ou `explanation`. |
+| `updated`, `tags` | Data de mudança efetiva e termos reais, quando úteis; preserve os campos existentes. |
+
+Exemplo ilustrativo (não copie os valores automaticamente):
+
+```yaml
+---
+id: auth-session
+aliases:
+  - autenticação
+  - authentication
+  - sessão do usuário
+depends_on:
+  - user-identity
+code_refs:
+  - src/Services/AuthService.cs
+doc_type: reference
+---
+```
+
+Use `aliases` apenas para termos realmente usados no projeto; evite palavras genéricas e duplicatas. Uma mesma expressão em vários documentos exige desambiguação, não renomeação automática. `depends_on` referencia um ID existente, não um nome de arquivo. `code_refs` contém caminhos concretos, não globs, URLs, caminhos absolutos, `..` ou seletores de símbolos. Confira os arquivos e a relação antes de registrar o vínculo. Um vínculo declarado não prova dependência de execução nem cobertura de testes. Não leia automaticamente o código referenciado para uma consulta documental.
+
+O núcleo Rust usa IDs, aliases, dependências e referências declaradas como pistas de recuperação; devolve trechos do corpo e identifica a pista quando pertinente. A auditoria conserva os checks de IDs/dependências, verifica o formato dos novos campos e sinaliza referências de código inexistentes ou inseguras, duplicatas e tipos desconhecidos como avisos. Não altera documentos. Links normais Markdown continuam sendo a forma padrão de navegação; não exija sintaxe específica do Obsidian.
+
+### Finalidade do documento (Diátaxis)
+
+| Finalidade | `doc_type` | O que escrever |
+| --- | --- | --- |
+| Tutorial | `tutorial` | Percurso de aprendizagem guiado, com ponto de partida, etapas e resultado verificável. |
+| Guia prático | `how-to` | Procedimento orientado a uma tarefa real, com pré-requisitos e passos suficientes. |
+| Referência | `reference` | Contratos, parâmetros, interfaces, regras, configurações e comportamento factual. |
+| Explicação | `explanation` | Contexto, razões, alternativas, decisões e consequências. |
+
+Classifique pela necessidade do leitor, não pelo nome da pasta. O campo é um refinamento opcional, não uma taxonomia obrigatória. Mantenha ADRs, requisitos, runbooks e estruturas existentes; se um documento mistura finalidades, preserve conteúdo coeso ou separe apenas quando houver benefício real. Não crie quatro pastas, documentos vazios, modelos obrigatórios ou duplicações para cumprir a classificação.
+
+Documente somente fatos verificáveis. Preserve decisões, alternativas, consequências, créditos e origem; comandos devem ter fonte no projeto, sem executá-los. Não invente fluxos, critérios ou métricas. Use links Markdown relativos, valide caminhos e âncoras; URLs externas não são acessadas pelo validador.
 
 ## Acervos
 

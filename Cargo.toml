@@ -1,12 +1,21 @@
 [package]
 name = "docatlas"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
-rust-version = "1.88"
-description = "Native read-only documentation retrieval and validation for DocAtlas"
+rust-version = "1.90"
+description = "Native read-only project context and documentation validation for DocAtlas"
 license = "Unlicense"
 
 [dependencies]
+tantivy = { version = "=0.25.0", default-features = false, features = ["lz4-compression", "mmap"] }
+sha2 = "=0.10.9"
+fs2 = "=0.4.3"
+tree-sitter = "=0.25.10"
+tree-sitter-c-sharp = "=0.23.1"
+tree-sitter-typescript = "=0.23.2"
+tree-sitter-javascript = "=0.25.0"
+tree-sitter-python = "=0.25.0"
+tree-sitter-rust = "=0.24.2"
 rmcp = { version = "=3.1.3", default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1", features = ["rt", "sync", "io-std"] }
 clap = { version = "4.5", features = ["derive"] }

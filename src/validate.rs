@@ -374,6 +374,9 @@ impl Validator {
             .map(|(p, d)| (p.clone(), Arc::clone(d)))
             .collect();
         for (path, doc) in docs {
+            for warning in crate::metadata::warnings(&self.project, &doc.metadata) {
+                self.issue(false, &path, None, warning);
+            }
             if let Some(value) = doc.metadata.get("id") {
                 if let Some(id) = markdown::scalar(value) {
                     if let Some(first) = ids.get(&id) {

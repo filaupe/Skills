@@ -1,6 +1,6 @@
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ pub const START: &str = "<!-- doc-atlas:index -->";
 pub const END: &str = "<!-- /doc-atlas:index -->";
 pub const HEADER: &str = "| Assunto | Quando consultar | Documento / seção |";
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Heading {
     pub title: String,
     pub anchor: String,
@@ -18,14 +18,14 @@ pub struct Heading {
     pub end_line: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Link {
     pub target: String,
     pub line: usize,
     pub image: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Document {
     pub chars: usize,
     pub metadata: BTreeMap<String, Value>,
@@ -33,6 +33,8 @@ pub struct Document {
     pub headings: Vec<Heading>,
     pub anchors: BTreeSet<String>,
     pub links: Vec<Link>,
+    #[serde(default)]
+    pub code_mentions: Vec<(usize, String)>,
     pub index: Option<Result<Vec<Link>, String>>,
 }
 
@@ -68,7 +70,7 @@ fn slug(title: &str) -> String {
         .collect()
 }
 
-fn frontmatter(text: &str) -> (usize, BTreeMap<String, Value>, Vec<String>) {
+pub(crate) fn frontmatter(text: &str) -> (usize, BTreeMap<String, Value>, Vec<String>) {
     let mut lines = text.split_inclusive('\n');
     let Some(first) = lines.next() else {
         return (0, BTreeMap::new(), vec![]);
@@ -224,6 +226,7 @@ pub fn parse(text: &str) -> Document {
     let mut anchors = BTreeSet::new();
     let mut links = Vec::new();
     let mut markers = Vec::new();
+    let mut code_mentions = Vec::new();
     let mut current = None::<(u8, Option<String>, usize, String)>;
     let mut used = BTreeSet::new();
     for (event, range) in Parser::new_ext(&text[body_offset..], options()).into_offset_iter() {
@@ -257,7 +260,18 @@ pub fn parse(text: &str) -> Document {
                     });
                 }
             }
-            Event::Text(s) | Event::Code(s) => {
+            Event::Code(s) => {
+                if code_mentions.len() < 1000
+                    && s.chars().count() <= 160
+                    && !s.chars().any(char::is_control)
+                {
+                    code_mentions.push((line, s.to_string()));
+                }
+                if let Some((_, _, _, title)) = &mut current {
+                    title.push_str(&s);
+                }
+            }
+            Event::Text(s) => {
                 if let Some((_, _, _, title)) = &mut current {
                     title.push_str(&s);
                 }
@@ -307,6 +321,7 @@ pub fn parse(text: &str) -> Document {
         headings,
         anchors,
         links,
+        code_mentions,
         index,
     }
 }

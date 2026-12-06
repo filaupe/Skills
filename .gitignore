@@ -18,3 +18,14 @@ target/
 # Python generated files
 __pycache__/
 *.py[cod]
+
+# Raw Codex benchmark logs are local (may contain paths and commands).
+/benchmarks/results/autonomous-codex-*.json
+/benchmarks/results/controlled-codex-*.json
+/benchmarks/results/live-codex-*.json
+/benchmarks/results/matrix-codex-*.json
+/benchmarks/results/knowledge-codex-*.json
+/benchmarks/results/routing-codex-*.json
+/benchmarks/results/compact-routing-codex-*.json
+/benchmarks/results/adoption-20*.json
+/benchmarks/results/adoption-dedup-*.json

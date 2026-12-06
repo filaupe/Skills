@@ -1,0 +1,604 @@
+{
+    "version":  "0.6.0",
+    "binary_sha256":  "1B5F883817AF5064692D06CB1396425E3ED4CDC4FE70B8731EAE74F53672997D",
+    "model":  "gpt-6-luna",
+    "effort":  "low",
+    "installed":  false,
+    "documents":  120,
+    "catalogs":  7,
+    "note":  "Synthetic fixed corpus. Actual explicit adoption on project copy, then neutral prompts on same facts, control vs adopted default vs optional direct compact MCP. Parallel sessions; shared cache. Marker-based answer checks require review. Setup cost excluded from recurring metrics.",
+    "setup_checks":  {
+                         "guide_count":  1,
+                         "guide_uses_mcp":  true,
+                         "guide_has_hub":  true,
+                         "original_rule_preserved":  true,
+                         "source_unchanged":  true,
+                         "changed_original_files":  [
+                                                        "AGENTS.md",
+                                                        "docs/README.md"
+                                                    ],
+                         "added_files":  [
+
+                                         ],
+                         "errors":  0,
+                         "warnings":  1,
+                         "validator_exit":  0
+                     },
+    "repeat_unchanged":  true,
+    "read_only_unchanged":  true,
+    "global_unchanged":  {
+                             "AGENTS.md":  true,
+                             "hooks.json":  true,
+                             "config.toml":  true,
+                             "RTK.md":  true
+                         },
+    "stats":  {
+                  "control":  {
+                                  "runs":  7,
+                                  "correct":  7,
+                                  "total_tokens":  650968,
+                                  "uncached_input":  111889,
+                                  "cached_input":  536576,
+                                  "mean_seconds":  15.295,
+                                  "calls":  11,
+                                  "mcp_sessions":  0,
+                                  "native_sessions":  0
+                              },
+                  "adopted":  {
+                                  "runs":  7,
+                                  "correct":  6,
+                                  "total_tokens":  814423,
+                                  "uncached_input":  145232,
+                                  "cached_input":  666624,
+                                  "mean_seconds":  17.808,
+                                  "calls":  17,
+                                  "mcp_sessions":  0,
+                                  "native_sessions":  0
+                              },
+                  "direct":  {
+                                 "runs":  7,
+                                 "correct":  7,
+                                 "total_tokens":  881573,
+                                 "uncached_input":  180050,
+                                 "cached_input":  698752,
+                                 "mean_seconds":  17.071,
+                                 "calls":  21,
+                                 "mcp_sessions":  0,
+                                 "native_sessions":  0
+                             }
+              },
+    "measurements":  [
+                         {
+                             "case":  "adoption",
+                             "mode":  "setup",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  60391,
+                             "usage":  {
+                                           "input_tokens":  301353,
+                                           "cached_input_tokens":  264448,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  2308,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  6,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  3,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "repeat-adoption",
+                             "mode":  "repeat",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  36623,
+                             "usage":  {
+                                           "input_tokens":  203354,
+                                           "cached_input_tokens":  167808,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  1402,
+                                           "reasoning_output_tokens":  97
+                                       },
+                             "calls":  8,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  1,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "literal",
+                             "mode":  "control",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  12929,
+                             "usage":  {
+                                           "input_tokens":  64388,
+                                           "cached_input_tokens":  57472,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  287,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  1,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "literal",
+                             "mode":  "adopted",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  20285,
+                             "usage":  {
+                                           "input_tokens":  137141,
+                                           "cached_input_tokens":  114304,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  457,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  3,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "literal",
+                             "mode":  "direct",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  22272,
+                             "usage":  {
+                                           "input_tokens":  172043,
+                                           "cached_input_tokens":  134144,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  575,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  4,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "natural",
+                             "mode":  "direct",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  15125,
+                             "usage":  {
+                                           "input_tokens":  133668,
+                                           "cached_input_tokens":  109568,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  284,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  3,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "natural",
+                             "mode":  "control",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  19706,
+                             "usage":  {
+                                           "input_tokens":  129660,
+                                           "cached_input_tokens":  121600,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  518,
+                                           "reasoning_output_tokens":  72
+                                       },
+                             "calls":  3,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "natural",
+                             "mode":  "adopted",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  20967,
+                             "usage":  {
+                                           "input_tokens":  131418,
+                                           "cached_input_tokens":  110976,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  427,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  3,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "multi",
+                             "mode":  "control",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  13314,
+                             "usage":  {
+                                           "input_tokens":  67685,
+                                           "cached_input_tokens":  42112,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  300,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  1,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "multi",
+                             "mode":  "direct",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  18668,
+                             "usage":  {
+                                           "input_tokens":  168412,
+                                           "cached_input_tokens":  146688,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  407,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  4,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "multi",
+                             "mode":  "adopted",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  22442,
+                             "usage":  {
+                                           "input_tokens":  172415,
+                                           "cached_input_tokens":  149120,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  561,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  4,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "long",
+                             "mode":  "control",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  16794,
+                             "usage":  {
+                                           "input_tokens":  97994,
+                                           "cached_input_tokens":  89728,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  432,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  2,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "long",
+                             "mode":  "adopted",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  18522,
+                             "usage":  {
+                                           "input_tokens":  134828,
+                                           "cached_input_tokens":  111616,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  401,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  3,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "long",
+                             "mode":  "direct",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  20878,
+                             "usage":  {
+                                           "input_tokens":  132860,
+                                           "cached_input_tokens":  112640,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  500,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  3,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "mixed",
+                             "mode":  "adopted",
+                             "correct":  false,
+                             "missing":  [
+                                             "731",
+                                             "src/SessionService.cs",
+                                             "docs/auth/limits.md",
+                                             "identity"
+                                         ],
+                             "elapsed_ms":  8667,
+                             "usage":  {
+                                           "input_tokens":  32367,
+                                           "cached_input_tokens":  32128,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  52,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  0,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "mixed",
+                             "mode":  "control",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  15951,
+                             "usage":  {
+                                           "input_tokens":  98900,
+                                           "cached_input_tokens":  90368,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  393,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  2,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "mixed",
+                             "mode":  "direct",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  18584,
+                             "usage":  {
+                                           "input_tokens":  138776,
+                                           "cached_input_tokens":  115840,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  481,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  5,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "impact",
+                             "mode":  "direct",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  17503,
+                             "usage":  {
+                                           "input_tokens":  100413,
+                                           "cached_input_tokens":  65664,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  487,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  2,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "impact",
+                             "mode":  "control",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  20977,
+                             "usage":  {
+                                           "input_tokens":  157948,
+                                           "cached_input_tokens":  121472,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  529,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  2,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "impact",
+                             "mode":  "adopted",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  27103,
+                             "usage":  {
+                                           "input_tokens":  171322,
+                                           "cached_input_tokens":  141312,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  634,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  4,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "general",
+                             "mode":  "adopted",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  6668,
+                             "usage":  {
+                                           "input_tokens":  32365,
+                                           "cached_input_tokens":  7168,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  35,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  0,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "general",
+                             "mode":  "direct",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  6464,
+                             "usage":  {
+                                           "input_tokens":  32630,
+                                           "cached_input_tokens":  14208,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  37,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  0,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         },
+                         {
+                             "case":  "general",
+                             "mode":  "control",
+                             "correct":  true,
+                             "missing":  [
+
+                                         ],
+                             "elapsed_ms":  7397,
+                             "usage":  {
+                                           "input_tokens":  31890,
+                                           "cached_input_tokens":  13824,
+                                           "cache_write_input_tokens":  0,
+                                           "output_tokens":  44,
+                                           "reasoning_output_tokens":  0
+                                       },
+                             "calls":  0,
+                             "mcp_calls":  0,
+                             "mcp_success":  0,
+                             "native_calls":  0,
+                             "timed_out":  false,
+                             "exit_code":  0,
+                             "quota_error":  false
+                         }
+                     ]
+}

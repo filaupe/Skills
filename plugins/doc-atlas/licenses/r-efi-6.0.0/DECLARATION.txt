@@ -1,0 +1,5 @@
+Upstream crate: r-efi-6.0.0
+Declared license: MIT OR Apache-2.0 OR LGPL-2.1-or-later
+Repository: https://github.com/r-efi/r-efi
+Authors as declared in crate metadata: 
+The source package did not include a separate license text and the exact upstream text could not be retrieved. This notice preserves the original declaration; it does not replace a verified original license text.

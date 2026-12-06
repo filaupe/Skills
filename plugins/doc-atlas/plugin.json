@@ -1,28 +1,28 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "doc-atlas",
-  "version": "0.5.0",
-  "description": "Recupere respostas em documentação local, encontre seções e audite índices com um núcleo Rust offline, organize e mantenha documentos.",
-  "license": "Unlicense",
-  "keywords": [
-    "documentation",
-    "agent-skills",
-    "context",
-    "software-engineering"
-  ],
-  "extensions": {
-    "com.openai": {
-      "interface": {
-        "displayName": "DocAtlas",
-        "shortDescription": "Recupere contexto e organize documentação",
-        "longDescription": "Localize informações com contexto mínimo, organize índices adaptativos e mantenha a documentação incrementalmente, preservando fatos e autoria.",
-        "category": "Developer Tools",
-        "defaultPrompt": [
-          "Localize informações documentais com o mínimo de contexto necessário.",
-          "Audite a documentação sem alterar arquivos.",
-          "Organize ou mantenha a documentação preservando fatos e autoria."
-        ]
-      }
-    }
-  }
+    "$schema":  "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+    "name":  "doc-atlas",
+    "version":  "0.6.0",
+    "description":  "Adote, organize e migre a documentação do projeto; instale um guia persistente no AGENTS.md para recuperação de contexto, impacto e manutenção.",
+    "license":  "Unlicense",
+    "keywords":  [
+                     "documentation",
+                     "agent-skills",
+                     "context",
+                     "software-engineering"
+                 ],
+    "extensions":  {
+                       "com.openai":  {
+                                          "interface":  {
+                                                            "displayName":  "DocAtlas",
+                                                            "shortDescription":  "Adoção documental e contexto do projeto",
+                                                            "longDescription":  "Configure o projeto uma vez: organize ou migre a documentação, instale o guia de uso no AGENTS.md e valide a estrutura. Depois use recuperação de contexto e manutenção incremental.",
+                                                            "category":  "Developer Tools",
+                                                            "defaultPrompt":  [
+                                                                                  "Use $doc-atlas para adotar ou atualizar este projeto: organize ou migre a documentação e adicione o guia ao AGENTS.md.",
+                                                                                  "Audite a documentação sem alterar arquivos.",
+                                                                                  "Atualize somente os documentos afetados pela mudança."
+                                                                              ]
+                                                        }
+                                      }
+                   }
 }

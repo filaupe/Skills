@@ -1,8 +1,12 @@
 mod benchmark;
 mod brief;
+mod code;
 mod find;
+mod knowledge;
+mod knowledge_bench;
 mod markdown;
 mod mcp;
+mod metadata;
 mod retrieve;
 mod scope;
 mod validate;
@@ -111,6 +115,50 @@ enum Commands {
         max_chars: usize,
         #[arg(long, default_value_t = 2000)]
         max_files: usize,
+        /// Use section-level BM25 instead of the one-shot lexical scan.
+        #[arg(long)]
+        indexed: bool,
+        /// Host-owned absolute cache directory outside the project (opt-in).
+        #[arg(long, requires = "indexed")]
+        cache_dir: Option<PathBuf>,
+        /// Maximum related documents per query (one-hop; requires --indexed).
+        #[arg(long, default_value_t = 0)]
+        related: usize,
+    },
+    /// Parse declarations and import syntax in explicitly named source files.
+    CodeSymbols {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        #[arg(long, required = true)]
+        file: Vec<PathBuf>,
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+    /// Find documents potentially affected by changed files.
+    Impact {
+        #[command(flatten)]
+        scope: ScopeArgs,
+        #[arg(long, required_unless_present = "git")]
+        changed: Vec<PathBuf>,
+        #[arg(long, conflicts_with = "changed")]
+        git: bool,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+        #[arg(long, default_value_t = 2)]
+        depth: usize,
+        #[arg(long)]
+        cache_dir: Option<PathBuf>,
+    },
+    /// Inspect explicit document/section links, dependencies and backlinks.
+    Relations {
+        #[command(flatten)]
+        scope: ScopeArgs,
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        anchor: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
     },
     /// List headings and line ranges of one Markdown file.
     Headings {
@@ -148,6 +196,21 @@ enum Commands {
     Mcp {
         #[arg(long, default_value = ".")]
         root: PathBuf,
+        /// Use the legacy scan for retrieval; intended for comparisons and fallback.
+        #[arg(long)]
+        scan: bool,
+        /// Optional trusted absolute cache directory outside the workspace.
+        #[arg(long)]
+        cache_dir: Option<PathBuf>,
+    },
+    /// Compare lexical scan and indexed BM25, including refresh and correctness.
+    BenchKnowledge {
+        #[arg(long, default_value_t = 12)]
+        areas: usize,
+        #[arg(long, default_value_t = 20)]
+        topics: usize,
+        #[arg(long, default_value_t = 3)]
+        repetitions: usize,
     },
     /// Reproducible offline synthetic benchmark; no LLM calls.
     Bench {
@@ -313,21 +376,39 @@ fn execute(cli: Cli) -> Result<u8, String> {
             limit,
             max_chars,
             max_files,
+            indexed,
+            cache_dir,
+            related,
         } => {
             validate_queries(&query)?;
             bounded(limit, 10, "limit")?;
             bounded(max_chars, 8000, "max-chars")?;
             bounded(max_files, 20_000, "max-files")?;
-            if query.len().saturating_mul(limit).saturating_mul(max_chars) > 100_000 {
+            if related > 2 || (related > 0 && !indexed) {
+                return Err("related must be 0 to 2 and requires --indexed".into());
+            }
+            if query
+                .len()
+                .saturating_mul(limit + related)
+                .saturating_mul(max_chars)
+                > 100_000
+            {
                 return Err("find output budget too high; lower --limit or --max-chars".into());
             }
-            let result = find::find(
-                &scope.project(Path::new("docs"))?,
-                &query,
-                limit,
-                max_chars,
-                max_files,
-            );
+            let project = scope.project(Path::new("docs"))?;
+            if indexed {
+                let mut engine = knowledge::Engine::with_cache(project, cache_dir.as_deref())?;
+                engine.refresh(max_files)?;
+                let result = engine.search(&query, limit, max_chars, related)?;
+                let code = if result.result.incomplete { 1 } else { 0 };
+                if brief {
+                    brief::find(&result.result);
+                } else {
+                    emit(&result, pretty)?;
+                }
+                return Ok(code);
+            }
+            let result = find::find(&project, &query, limit, max_chars, max_files);
             let code = if result.incomplete { 1 } else { 0 };
             if brief {
                 brief::find(&result);
@@ -335,6 +416,102 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 emit(&result, pretty)?;
             }
             Ok(code)
+        }
+        Commands::CodeSymbols { root, file, limit } => {
+            let project = Project::new(&root, &[], &[])?;
+            let report = code::inspect(&project, &file, limit)?;
+            if brief {
+                for f in &report.files {
+                    println!("{} ({})", f.path, f.language);
+                    for s in &f.symbols {
+                        println!(
+                            "{}:{}-{} {}",
+                            s.kind, s.start_line, s.end_line, s.qualified_name
+                        );
+                    }
+                    for i in &f.imports {
+                        println!("import:{} {}", i.line, i.syntax);
+                    }
+                }
+                for f in &report.unavailable {
+                    println!("[unavailable: {f}]");
+                }
+                if report.incomplete {
+                    println!("[incomplete syntax analysis]");
+                }
+            } else {
+                emit(&report, pretty)?;
+            }
+            Ok(if report.incomplete { 1 } else { 0 })
+        }
+        Commands::Impact {
+            scope,
+            changed,
+            git,
+            limit,
+            depth,
+            cache_dir,
+        } => {
+            let project = scope.project(Path::new("docs"))?;
+            let changed = if git {
+                code::git_changes(&project.root)?
+                    .into_iter()
+                    .filter(|p| !project.is_excluded(p) && !scope::in_archive(p))
+                    .collect()
+            } else {
+                changed
+            };
+            let mut engine = knowledge::Engine::with_cache(project, cache_dir.as_deref())?;
+            engine.refresh(2000)?;
+            let report = engine.impact(&changed, limit, depth)?;
+            if brief {
+                println!(
+                    "{} potential documentation impacts (review required)",
+                    report.total
+                );
+                for finding in &report.findings {
+                    println!("{}", finding.path);
+                    for reason in &finding.reasons {
+                        println!(
+                            "  {}: {} via {}",
+                            reason.relation, reason.changed, reason.via
+                        );
+                    }
+                }
+                if report.incomplete || report.truncated {
+                    println!("[incomplete or limited report]");
+                }
+            } else {
+                emit(&report, pretty)?;
+            }
+            Ok(if report.incomplete { 1 } else { 0 })
+        }
+        Commands::Relations {
+            scope,
+            file,
+            anchor,
+            limit,
+        } => {
+            bounded(limit, 100, "limit")?;
+            let mut engine = knowledge::Engine::new(scope.project(Path::new("docs"))?)?;
+            engine.refresh(2000)?;
+            let result = engine.relations(&file, anchor.as_deref(), limit)?;
+            if brief {
+                for edge in &result.relations {
+                    println!(
+                        "{} --{}--> {}",
+                        edge.from.label(),
+                        edge.kind.name(),
+                        edge.to.label()
+                    );
+                }
+                if result.truncated || result.incomplete {
+                    println!("[limited or incomplete graph]");
+                }
+            } else {
+                emit(&result, pretty)?;
+            }
+            Ok(if result.incomplete { 1 } else { 0 })
         }
         Commands::Headings {
             root,
@@ -403,9 +580,23 @@ fn execute(cli: Cli) -> Result<u8, String> {
             }
             Ok(0)
         }
-        Commands::Mcp { root } => {
-            mcp::run(&root)?;
+        Commands::Mcp {
+            root,
+            scan,
+            cache_dir,
+        } => {
+            mcp::run(&root, scan, cache_dir)?;
             Ok(0)
+        }
+        Commands::BenchKnowledge {
+            areas,
+            topics,
+            repetitions,
+        } => {
+            let result = knowledge_bench::run(areas, topics, repetitions)?;
+            let code = if result["ok"] == true { 0 } else { 1 };
+            emit(&result, pretty)?;
+            Ok(code)
         }
         Commands::Bench {
             areas,

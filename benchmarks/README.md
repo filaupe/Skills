@@ -26,3 +26,31 @@ Depois de instalar a versão correspondente e registrar o servidor MCP, execute:
 A matriz usa dados sintéticos fixos e novas sessões read-only. Compara plugin e MCP desabilitados, ativação automática, chamada explícita da skill e chamada direta ao MCP. Três questões também usam corpus sem índice. O teste de código puro mede impacto fora da documentação. Registra tokens de entrada, cache, saída, acertos, chamadas MCP e de terminal, tempo e erros. Hooks são desabilitados apenas durante o teste. O cache do modelo e a concorrência podem afetar tempos e consumo sem cache. Os prompts da versão 0.5 são neutros quanto ao terminal para evitar indução. O controle desabilita tanto o plugin quanto o MCP registrado separadamente.
 
 Os resultados brutos ficam locais e podem conter caminhos do ambiente; não publique os logs sem sanitização. Não compare tokens consumidos com estimativas de caracteres do benchmark offline. Não conclua economia causal com uma única rodada.
+
+## Comparação real: HTTPX e Typer
+
+O script `run-real-comparison.py` compara os mesmos 10 casos documentais, três repetições, em HTTPX 0.28.1 (`26d48e0634e6ee9cdc0533996db289ce4b430177`) e Typer 0.15.4 (`38cbb1f4784f116cfc77c0fff7ecd3cad8aa2275`). O relatório `results/real-comparison-20261205.json` contém medições individuais. O marcador esperado foi conferido no documento fonte; acerto de caminho e acerto de evidência são medidos separadamente. Nenhuma chamada de LLM.
+
+Ambiente isolado Linux x64: DocAtlas local compilada com perfil release, QMD 2.9.0 apenas BM25 e Graphify (`graphifyy` 0.9.112) apenas extração AST sem LLM. Python é usado pelo benchmark, não pelo binário DocAtlas. Instale as ferramentas concorrentes somente em ambiente isolado. O script espera as pastas `httpx` e `typer` no diretório base e os índices previamente gerados. Para preparar as coleções (com a instalação de QMD e Graphify já disponíveis no ambiente):
+
+```sh
+qmd --index httpx collection add /bench/httpx/docs --name httpx --mask '**/*.md'
+qmd --index typer collection add /bench/typer/docs --name typer --mask '**/*.md'
+graphify extract /bench/httpx --code-only --no-cluster --max-workers 4 --out /bench/results/httpx-graph
+graphify extract /bench/typer --code-only --no-cluster --max-workers 4 --out /bench/results/typer-graph
+python3 benchmarks/run-real-comparison.py --docatlas /bench/docatlas --qmd /path/to/qmd --graphify /path/to/graphify --repetitions 3 --out /bench/results/docatlas-real-comparison.json
+```
+
+A mediana de latência inclui a inicialização de cada CLI. O cache persistente é aquecido antes das comparações; o custo frio é medido separadamente. A análise sintática compara 226 declarações em seis arquivos Python com a biblioteca `ast` como referência independente (nome, caminho e linha). Graphify é avaliado no grafo AST já construído; seus recursos de grafo mais amplos não são equivalentes ao parser pontual da DocAtlas. O QMD não foi avaliado com embeddings/re-ranking. Não interprete as medições de caracteres ou tempo como economia de tokens em Codex. As questões são uma amostra pequena e três repetições não representam 30 perguntas independentes.
+
+## Release 0.6.0: adoption and recurring use
+
+The published Windows x64 binary was tested before marketplace installation; the release evaluation uses the identical binary hash and local release skill. In three explicit adoption scenarios (new, legacy schema 1, and existing 120-document project), the hub and managed AGENTS guide were installed, the validator found no errors, and source files were preserved. The 120-document repeat was byte-identical. Its one warning concerns a long document. See the sanitized reports.
+
+- [Adoption (new and legacy)](results/adoption-0.6.0-summary.json)
+- [Native BM25 comparison, 240 documents](results/knowledge-0.6.0-240.json)
+- [Recurring Codex evaluation after actual setup](results/release-0.6.0-evaluation-20261205-211545.json)
+
+The recurring benchmark compares seven neutral prompts in each of three modes: control (already indexed corpus, plugin disabled), adopted (actual persistent guide, default MCP exposure), and direct (same adopted corpus, compact eager MCP exposure). The data are synthetic, not a representative production workload. Setup cost is separate. The release evaluation used gpt-6-luna, low effort, fresh ephemeral sessions and shared prompt cache; one adopted mixed case failed. No MCP/native retrieval occurred in the recurring sessions. Total tokens increased in both enabled modes, so the release does not establish recurring token savings. The native engine's speed and successful adoption are separate findings.
+
+Reproduce with run-release-evaluation.ps1 -Installed after registration, or pass -Binary to test an equivalent candidate before installation. The script publishes only aggregate/marker data; raw JSONL stays in the temporary fixture directory.

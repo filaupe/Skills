@@ -74,7 +74,7 @@ fn blocked(path: &Path) -> bool {
     })
 }
 
-fn unsafe_metadata(metadata: &Metadata) -> bool {
+pub(crate) fn unsafe_metadata(metadata: &Metadata) -> bool {
     if metadata.file_type().is_symlink() {
         return true;
     }
@@ -88,7 +88,7 @@ fn unsafe_metadata(metadata: &Metadata) -> bool {
     false
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Project {
     pub root: PathBuf,
     pub scopes: Vec<PathBuf>,
@@ -173,6 +173,54 @@ impl Project {
         let text = String::from_utf8(bytes)
             .map_err(|_| format!("non-UTF-8 document: {}", display(path)))?;
         Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
+    }
+
+    /// Inventory only the explicitly requested paths and their ancestors.
+    /// Using the project root as the walk root preserves parent ignore rules.
+    pub fn authorized_files(&self, requested: &BTreeSet<PathBuf>) -> Inventory {
+        let project = self.clone();
+        let targets = requested.clone();
+        let mut result = Inventory::default();
+        let mut walker = WalkBuilder::new(&self.root);
+        walker
+            .hidden(true)
+            .follow_links(false)
+            .git_ignore(true)
+            .git_global(false)
+            .git_exclude(true)
+            .require_git(false)
+            .filter_entry(move |entry| {
+                let Ok(path) = entry.path().strip_prefix(&project.root) else {
+                    return false;
+                };
+                if project.is_excluded(path) || in_archive(path) {
+                    return false;
+                }
+                if !targets.iter().any(|target| target.starts_with(path)) {
+                    return false;
+                }
+                entry.depth() == 0
+                    || fs::symlink_metadata(entry.path()).is_ok_and(|m| !unsafe_metadata(&m))
+            });
+        for item in walker.build() {
+            match item {
+                Ok(entry) => {
+                    if let Ok(path) = entry.path().strip_prefix(&self.root) {
+                        if requested.contains(path)
+                            && entry.file_type().is_some_and(|t| t.is_file())
+                            && self.metadata(path).is_ok()
+                        {
+                            result.paths.insert(path.to_owned());
+                        }
+                    }
+                    if let Some(error) = entry.error() {
+                        result.problems.push(error.to_string());
+                    }
+                }
+                Err(e) => result.problems.push(e.to_string()),
+            }
+        }
+        result
     }
 
     pub fn inventory(&self, include_archive_indexes: bool) -> Inventory {

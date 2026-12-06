@@ -576,3 +576,283 @@ fn find_does_not_return_child_index_as_document_evidence() {
     assert_eq!(hits[0]["path"], "docs/area/a.md");
     assert!(hits[0]["text"].as_str().unwrap().contains("OP-7"));
 }
+
+#[test]
+fn optional_metadata_valid_and_legacy_unchanged() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(
+            &[
+                ("Session", "session.md"),
+                ("Identity", "identity.md"),
+                ("Legacy", "legacy.md"),
+            ],
+            Some(2),
+        ),
+    );
+    put(r, "src/Services/AuthService.cs", "class AuthService {}");
+    let session = "---\nid: auth-session\naliases:\n  - sessão do usuário\n  - authentication\ncode_refs:\n  - src/Services/AuthService.cs\ndepends_on:\n  - user-identity\ndoc_type: reference\nowner: existing-author\nstatus: existing-state\n---\n\n# Session\n\nThe canonical contract is AUTH-731.\n";
+    put(r, "docs/session.md", session);
+    put(r, "docs/identity.md", "---\nid: user-identity\ndoc_type: explanation\n---\n# Identity\n\nIdentity contract: ID-511.\n");
+    put(
+        r,
+        "docs/legacy.md",
+        "# Legacy document\n\nNo YAML required.\n",
+    );
+    let out = run(r, "validate", &[]);
+    let report = data(&out);
+    assert!(out.status.success(), "{report}");
+    assert_eq!(report["warning_count"], 0, "{report}");
+    assert_eq!(
+        fs::read_to_string(r.join("docs/session.md")).unwrap(),
+        session
+    );
+    assert_eq!(
+        fs::read_to_string(r.join("docs/legacy.md")).unwrap(),
+        "# Legacy document\n\nNo YAML required.\n"
+    );
+}
+
+#[test]
+fn metadata_search_returns_body_evidence_and_dependency_hints() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(r, "docs/session.md", "---\nid: auth-session\naliases:\n  - sessão do usuário\n  - authentication\n  - alias-only test\ncode_refs:\n  - src/Services/AuthService.cs\ndepends_on:\n  - user-identity\n---\n\n# Session\n\nCanonical contract AUTH-731.\n");
+    put(
+        r,
+        "docs/identity.md",
+        "---\nid: user-identity\n---\n# Identity\n\nCanonical identity ID-511.\n",
+    );
+    put(r, "src/Services/AuthService.cs", "// SOURCE-PRIVATE-TEXT");
+    let out = run(
+        r,
+        "find",
+        &[
+            "--query",
+            "sessao do usuario",
+            "--query",
+            "src/Services/AuthService.cs",
+            "--query",
+            "user-identity",
+            "--limit",
+            "2",
+        ],
+    );
+    let result = data(&out);
+    assert!(out.status.success(), "{result}");
+    for (i, hint) in [(0, "aliases:"), (1, "code_refs:")] {
+        let hit = &result["groups"][i]["hits"][0];
+        assert_eq!(hit["path"], "docs/session.md");
+        assert!(
+            hit["metadata_hint"].as_str().unwrap().starts_with(hint),
+            "{hit}"
+        );
+        let body = hit["text"].as_str().unwrap();
+        assert!(body.contains("AUTH-731"), "{body}");
+        assert!(!body.contains("alias-only test"));
+        assert!(!body.contains("SOURCE-PRIVATE-TEXT"));
+        assert!(hit["start_line"].as_u64().unwrap() >= 12);
+    }
+    let hits = result["groups"][2]["hits"].as_array().unwrap();
+    assert_eq!(hits[0]["path"], "docs/identity.md");
+    assert!(hits[0]["text"].as_str().unwrap().contains("ID-511"));
+    assert_eq!(hits[1]["path"], "docs/session.md");
+    assert!(hits[1]["metadata_hint"]
+        .as_str()
+        .unwrap()
+        .starts_with("depends_on:"));
+    let brief = run(r, "find", &["--query", "sessao do usuario", "--brief"]);
+    let body = String::from_utf8(brief.stdout).unwrap();
+    assert!(body.contains("[declared metadata match: aliases:"));
+    assert!(body.contains("AUTH-731"));
+}
+
+#[test]
+fn optional_metadata_warnings_and_shared_aliases() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(&[("A", "a.md"), ("B", "b.md"), ("C", "c.md")], Some(2)),
+    );
+    put(r, "docs/a.md", "---\naliases: [autenticação, AUTENTICACAO]\ncode_refs: [src/missing.cs, ../outside.cs, 'C:/outside.cs', 'src/*.cs', src]\ndoc_type: unknown\n---\n# A\n\nEvidence.\n");
+    put(
+        r,
+        "docs/b.md",
+        "---\naliases: [autenticação]\ndoc_type: tutorial\n---\n# B\n",
+    );
+    put(
+        r,
+        "docs/c.md",
+        "---\naliases: 123\ncode_refs: [false]\ndoc_type: how-to\n---\n# C\n",
+    );
+    fs::create_dir_all(r.join("src")).unwrap();
+    let out = run(r, "validate", &[]);
+    assert!(out.status.success(), "{:?}", data(&out));
+    let report = data(&out);
+    assert_eq!(report["error_count"], 0);
+    let warnings = report["warnings"].as_array().unwrap();
+    let messages = warnings
+        .iter()
+        .map(|v| v["message"].as_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for expected in [
+        "duplicate aliases entry",
+        "src/missing.cs",
+        "../outside.cs",
+        "C:/outside.cs",
+        "src/*.cs",
+        "target is not a file",
+        "doc_type must be",
+        "aliases: must be a YAML sequence",
+        "code_refs: entries must be nonempty strings",
+    ] {
+        assert!(
+            messages.contains(expected),
+            "{expected} missing in {messages}"
+        );
+    }
+    assert!(!warnings.iter().any(|w| w["path"] == "docs/b.md"));
+}
+
+#[test]
+fn persistent_cache_restores_and_updates_across_processes() {
+    let d = TempDir::new().unwrap();
+    let cache = TempDir::new().unwrap();
+    let r = d.path();
+    let cache_path = cache.path().to_str().unwrap();
+    put(r, "docs/a.md", "# Auth\n\nSession token: OLD-731.\n");
+    put(r, "docs/b.md", "# Other\n\nOther evidence.\n");
+    let args = [
+        "--indexed",
+        "--cache-dir",
+        cache_path,
+        "--query",
+        "session token",
+        "--limit",
+        "1",
+    ];
+    let first = run(r, "find", &args);
+    let a = data(&first);
+    assert!(first.status.success(), "{a}");
+    assert_eq!(a["index"]["persistent"], true, "{a}");
+    assert_eq!(a["index"]["changed"], 2);
+    let second = run(r, "find", &args);
+    let b = data(&second);
+    assert!(second.status.success(), "{b}");
+    assert_eq!(b["index"]["restored"], 2, "{b}");
+    assert_eq!(b["index"]["reused"], 2, "{b}");
+    assert_eq!(b["index"]["changed"], 0);
+    put(r, "docs/a.md", "# Auth\n\nSession token: NEW-731.\n");
+    fs::remove_file(r.join("docs/b.md")).unwrap();
+    let third = run(r, "find", &args);
+    let c = data(&third);
+    assert!(third.status.success(), "{c}");
+    assert_eq!(c["index"]["changed"], 1);
+    assert_eq!(c["index"]["removed"], 1);
+    assert!(c["groups"][0]["hits"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("NEW-731"));
+    let another = TempDir::new().unwrap();
+    put(
+        another.path(),
+        "docs/a.md",
+        "# Auth\n\nSession token: ISOLATED.\n",
+    );
+    let isolated = run(another.path(), "find", &args);
+    let report = data(&isolated);
+    assert_eq!(report["index"]["restored"], 0, "{report}");
+    assert!(report["groups"][0]["hits"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("ISOLATED"));
+    // A cache inside a project is refused without writing to the project.
+    let inside = r.join("cache");
+    let fallback = run(
+        r,
+        "find",
+        &[
+            "--indexed",
+            "--cache-dir",
+            inside.to_str().unwrap(),
+            "--query",
+            "session token",
+        ],
+    );
+    let report = data(&fallback);
+    assert!(fallback.status.success(), "{report}");
+    assert_eq!(report["index"]["persistent"], false);
+    assert!(!inside.exists());
+}
+
+#[test]
+fn impact_uses_declared_links_mentions_and_document_dependencies() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "src/Auth.cs",
+        "using System; public class AuthService { public bool Validate() { return true; } }",
+    );
+    put(
+        r,
+        "docs/contract.md",
+        "---\nid: contract\ncode_refs: [src/Auth.cs]\n---\n# Contract\n\nUse the service.\n",
+    );
+    put(
+        r,
+        "docs/howto.md",
+        "---\ndepends_on: [contract]\n---\n# Guide\n\nSee the contract.\n",
+    );
+    put(
+        r,
+        "docs/source.md",
+        "# Source\n\n[implementation](../src/Auth.cs)\n",
+    );
+    put(
+        r,
+        "docs/mention.md",
+        "# Explanation\n\nThe `AuthService` is the implementation.\n",
+    );
+    put(
+        r,
+        "docs/unrelated.md",
+        "# Example\n\n```cs\nAuthService service;\n```\n",
+    );
+    let result = run(r, "impact", &["--changed", "src/Auth.cs"]);
+    let report = data(&result);
+    assert!(result.status.success(), "{report}");
+    let findings = report["findings"].as_array().unwrap();
+    for (file, reason) in [
+        ("docs/contract.md", "declared_code_ref"),
+        ("docs/howto.md", "dependent_document"),
+        ("docs/source.md", "explicit_source_link"),
+        ("docs/mention.md", "possible_symbol_mention"),
+    ] {
+        assert!(
+            findings.iter().any(|f| f["path"] == file
+                && f["reasons"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["relation"] == reason)),
+            "{file}: {report}"
+        );
+    }
+    assert!(!findings.iter().any(|f| f["path"] == "docs/unrelated.md"));
+    fs::remove_file(r.join("src/Auth.cs")).unwrap();
+    let deleted = run(r, "impact", &["--changed", "src/Auth.cs"]);
+    let report = data(&deleted);
+    assert!(report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["path"] == "docs/contract.md"));
+    assert_eq!(report["incomplete"], true);
+}

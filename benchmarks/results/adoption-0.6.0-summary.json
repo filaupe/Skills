@@ -1,0 +1,72 @@
+{
+    "version":  "0.6.0",
+    "model":  "gpt-6-luna",
+    "effort":  "low",
+    "note":  "Release Windows x64 binary; actual explicit skill adoption on new and schema-1 fixtures. Raw logs retained privately. Legacy session completed successfully; runner skipped repeat/follow-up because quota regex matched log text. Idempotence was tested separately on the 120-document fixture.",
+    "setup":  [
+                  {
+                      "label":  "setup-new",
+                      "exit_code":  0,
+                      "timed_out":  false,
+                      "elapsed_ms":  54994,
+                      "usage":  {
+                                    "input_tokens":  322252,
+                                    "cached_input_tokens":  278016,
+                                    "cache_write_input_tokens":  0,
+                                    "output_tokens":  1990,
+                                    "reasoning_output_tokens":  0
+                                },
+                      "mcp_calls":  0,
+                      "mcp_success":  0
+                  },
+                  {
+                      "label":  "setup-legacy",
+                      "exit_code":  0,
+                      "timed_out":  false,
+                      "elapsed_ms":  64365,
+                      "usage":  {
+                                    "input_tokens":  515443,
+                                    "cached_input_tokens":  454656,
+                                    "cache_write_input_tokens":  0,
+                                    "output_tokens":  2483,
+                                    "reasoning_output_tokens":  262
+                                },
+                      "mcp_calls":  0,
+                      "mcp_success":  0
+                  }
+              ],
+    "checks":  [
+                   {
+                       "root":  "new",
+                       "schema2":  true,
+                       "guide":  true,
+                       "preserved_unrelated":  true,
+                       "legacy_policy_absent":  true,
+                       "readme_link":  true,
+                       "source_unchanged":  true,
+                       "canonical_unchanged":  null,
+                       "validator_exit":  0,
+                       "validation_errors":  0,
+                       "validation_warnings":  0
+                   },
+                   {
+                       "root":  "legacy",
+                       "schema2":  true,
+                       "guide":  true,
+                       "preserved_unrelated":  true,
+                       "legacy_policy_absent":  true,
+                       "readme_link":  true,
+                       "source_unchanged":  true,
+                       "canonical_unchanged":  true,
+                       "validator_exit":  0,
+                       "validation_errors":  0,
+                       "validation_warnings":  0
+                   }
+               ],
+    "global_files_unchanged":  {
+                                   "AGENTS.md":  true,
+                                   "hooks.json":  true,
+                                   "config.toml":  true,
+                                   "RTK.md":  true
+                               }
+}

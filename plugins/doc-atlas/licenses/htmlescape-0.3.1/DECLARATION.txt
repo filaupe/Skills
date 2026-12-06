@@ -1,0 +1,5 @@
+Upstream crate: htmlescape-0.3.1
+Declared license: Apache-2.0 / MIT / MPL-2.0
+Repository: https://github.com/veddan/rust-htmlescape
+Authors as declared in crate metadata: Viktor Dahl <pazaconyoman@gmail.com>
+The source package did not include a separate license text and the exact upstream text could not be retrieved. This notice preserves the original declaration; it does not replace a verified original license text.

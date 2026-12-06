@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 const MAX_BYTES: usize = 32 * 1024 * 1024;
-const STOP: &[&str] = &[
+pub(crate) const STOP: &[&str] = &[
     "a",
     "ao",
     "aos",
@@ -131,6 +131,7 @@ struct Candidate {
     score: u32,
     anchor: Option<String>,
     route: bool,
+    metadata_hint: Option<String>,
 }
 
 fn prefer(map: &mut BTreeMap<PathBuf, Candidate>, candidate: Candidate) {
@@ -154,6 +155,10 @@ pub struct Evidence {
     pub text: String,
     pub truncated: bool,
     pub index_hint: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relation_hint: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -183,6 +188,14 @@ fn evidence(
     if lines.is_empty() {
         return Err(format!(
             "empty candidate: {}",
+            scope::display(&candidate.path)
+        ));
+    }
+    let (body_offset, _, _) = markdown::frontmatter(&text);
+    let body_line = text[..body_offset].bytes().filter(|&b| b == b'\n').count() + 1;
+    if body_offset == text.len() {
+        return Err(format!(
+            "empty document body: {}",
             scope::display(&candidate.path)
         ));
     }
@@ -222,8 +235,11 @@ fn evidence(
             )
         }
     } else {
-        let n = candidate.line.max(1).min(lines.len());
-        (n.saturating_sub(3).max(1), (n + 6).min(lines.len()))
+        let n = candidate.line.max(body_line).min(lines.len());
+        (
+            n.saturating_sub(3).max(body_line).min(n),
+            (n + 6).min(lines.len()),
+        )
     };
     let mut out = String::new();
     let mut end = first.saturating_sub(1);
@@ -260,6 +276,8 @@ fn evidence(
         text: out,
         truncated,
         index_hint: candidate.route,
+        metadata_hint: candidate.metadata_hint.clone(),
+        relation_hint: None,
     })
 }
 
@@ -336,6 +354,7 @@ pub fn find(
                                         Some(anchor.clone())
                                     },
                                     route: true,
+                                    metadata_hint: None,
                                 },
                             );
                         }
@@ -345,12 +364,29 @@ pub fn find(
                 continue;
             }
         }
+        // Parse front matter once for typed hints; rank body lines independently.
+        // A match on an alias or declared reference must lead to body evidence,
+        // rather than echoing the YAML field as if it were an answer.
+        let (body_offset, fields, _) = markdown::frontmatter(&text);
+        let body_skip = text[..body_offset].bytes().filter(|&b| b == b'\n').count();
+        if body_offset == text.len() {
+            continue;
+        }
+        let Some(first_body) = lines
+            .iter()
+            .enumerate()
+            .skip(body_skip)
+            .find_map(|(i, line)| (!line.trim().is_empty()).then_some(i + 1))
+        else {
+            continue;
+        };
+        let hints = crate::metadata::hints(&fields);
         let path_text = normalize(&scope::display(path));
         let mut best: Vec<(u32, usize)> = parsed_queries
             .iter()
-            .map(|q| (q.score(&path_text), 1))
+            .map(|q| (q.score(&path_text), first_body))
             .collect();
-        for (line_idx, line) in lines.iter().enumerate() {
+        for (line_idx, line) in lines.iter().enumerate().skip(body_skip) {
             // Avoid tokenizing huge individual lines in an agent-facing command.
             let (value, clipped) = scope::clip(line, 16_384);
             if clipped {
@@ -375,7 +411,32 @@ pub fn find(
                 }
             }
         }
-        for (i, (score, line)) in best.into_iter().enumerate() {
+        for (i, (body_score, line)) in best.into_iter().enumerate() {
+            let q = &parsed_queries[i];
+            let mut hint_score = 0;
+            let mut metadata_hint = None;
+            for (field, value) in &hints {
+                let score = q.score(&normalize(value));
+                if score == 0 {
+                    continue;
+                }
+                // A document's own identity or declared alias outranks a
+                // reference to another document, which is only a relation hint.
+                let rank = if *field == "depends_on" {
+                    score.saturating_sub(20).max(1)
+                } else {
+                    score + 45
+                };
+                if rank > hint_score {
+                    hint_score = rank;
+                    let (value, clipped) = scope::clip(value, 240);
+                    metadata_hint = Some(format!(
+                        "{field}: {value}{}",
+                        if clipped { " [clipped]" } else { "" }
+                    ));
+                }
+            }
+            let score = body_score.max(hint_score);
             if score > 0 {
                 prefer(
                     &mut candidates[i],
@@ -385,6 +446,7 @@ pub fn find(
                         score,
                         anchor: None,
                         route: false,
+                        metadata_hint,
                     },
                 );
             }
