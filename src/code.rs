@@ -1,7 +1,7 @@
 //! Bounded syntax-only inspection. No compilation, code execution, language
 //! servers, dependency resolution or implicit filesystem traversal.
 use crate::scope::{self, Project};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -32,7 +32,7 @@ pub fn supported(path: &Path) -> bool {
     grammar(path).is_some()
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Symbol {
     pub name: String,
     pub qualified_name: String,
@@ -151,7 +151,7 @@ fn parse(path: &Path, text: &str, limit: usize) -> Result<CodeFile, String> {
         }
         if let Some(kind) = declaration(node) {
             if let Some(name) = label(node, text) {
-                if symbols.len() < limit.min(MAX_ITEMS) {
+                if symbols.len() < limit {
                     symbols.push(Symbol {
                         name: name.clone(),
                         qualified_name: qualified(node, &name, text),
@@ -396,19 +396,24 @@ pub struct Located {
 pub struct LocatedGroup {
     pub query: String,
     pub hits: Vec<Located>,
+    /// Count before result truncation; names are not semantic identities.
+    pub declarations: usize,
+    pub ambiguous: bool,
+    pub qualification_missing: bool,
 }
 #[derive(Debug, Serialize)]
 pub struct LocateReport {
     pub groups: Vec<LocatedGroup>,
     pub files_scanned: usize,
     pub incomplete: bool,
+    pub index: IndexStats,
 }
 fn identifier(query: &str) -> Option<&str> {
     let q = query.trim();
     if q.chars().count() > 160
         || !q
             .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | ':'))
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '$'))
     {
         return None;
     }
@@ -416,219 +421,6 @@ fn identifier(query: &str) -> Option<&str> {
         .find(|s| !s.is_empty())
         .filter(|s| s.chars().count() >= 2)
 }
-pub fn locate(project: &Project, names: &[String], limit: usize) -> Result<LocateReport, String> {
-    if names.is_empty() || names.len() > 8 || !(1..=5).contains(&limit) {
-        return Err("provide 1 to 8 symbol names and limit 1..5".into());
-    }
-    let keys = names
-        .iter()
-        .map(|q| {
-            identifier(q).map(str::to_owned).ok_or(
-                "symbol names must be identifiers or qualified identifiers (at least 2 characters)",
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let project_filter = project.clone();
-    let mut walk = ignore::WalkBuilder::new(&project.root);
-    walk.hidden(true)
-        .follow_links(false)
-        .git_ignore(true)
-        .git_global(false)
-        .git_exclude(true)
-        .require_git(false)
-        .sort_by_file_path(|a, b| a.cmp(b))
-        .filter_entry(move |e| {
-            let Ok(p) = e.path().strip_prefix(&project_filter.root) else {
-                return false;
-            };
-            !project_filter.is_excluded(p)
-                && !scope::in_archive(p)
-                && (e.depth() == 0
-                    || std::fs::symlink_metadata(e.path())
-                        .is_ok_and(|m| !scope::unsafe_metadata(&m)))
-        });
-    let mut report = LocateReport {
-        groups: names
-            .iter()
-            .map(|q| LocatedGroup {
-                query: q.clone(),
-                hits: vec![],
-            })
-            .collect(),
-        files_scanned: 0,
-        incomplete: false,
-    };
-    let mut declarations: Vec<Vec<(u8, Located)>> = (0..names.len()).map(|_| Vec::new()).collect();
-    let mut refs: Vec<Vec<(u8, Located)>> = (0..names.len()).map(|_| Vec::new()).collect();
-    let mut bytes = 0usize;
-    let mut parsed = 0usize;
-    let mut visited = 0usize;
-    for entry in walk.build() {
-        visited += 1;
-        if visited > 30_000 {
-            report.incomplete = true;
-            break;
-        }
-        let e = match entry {
-            Ok(e) => e,
-            Err(_) => {
-                report.incomplete = true;
-                continue;
-            }
-        };
-        if !e.file_type().is_some_and(|t| t.is_file()) {
-            continue;
-        }
-        let Ok(path) = e.path().strip_prefix(&project.root) else {
-            continue;
-        };
-        if !supported(path) {
-            continue;
-        }
-        if report.files_scanned >= 1500 || bytes >= 24 * 1024 * 1024 {
-            report.incomplete = true;
-            break;
-        }
-        let Ok(meta) = project.metadata(path) else {
-            report.incomplete = true;
-            continue;
-        };
-        if meta.len() > MAX_BYTES || bytes.saturating_add(meta.len() as usize) > 24 * 1024 * 1024 {
-            report.incomplete = true;
-            continue;
-        }
-        let Ok(text) = project.read(path) else {
-            report.incomplete = true;
-            continue;
-        };
-        bytes = bytes.saturating_add(text.len());
-        report.files_scanned += 1;
-        if bytes > 24 * 1024 * 1024 {
-            report.incomplete = true;
-            break;
-        }
-        let active: Vec<_> = keys
-            .iter()
-            .enumerate()
-            .filter(|(_, q)| text.contains(q.as_str()))
-            .map(|(i, _)| i)
-            .collect();
-        if active.is_empty() {
-            continue;
-        }
-        let lines: Vec<_> = text.lines().collect();
-        let excerpt = |start: usize, end: usize, cap: usize| -> (String, usize) {
-            let mut out = String::new();
-            let mut actual = start;
-            for (idx, line) in lines
-                .iter()
-                .enumerate()
-                .skip(start.saturating_sub(1))
-                .take(end.saturating_sub(start) + 1)
-            {
-                let remaining = cap.saturating_sub(out.chars().count());
-                if remaining < 12 {
-                    break;
-                }
-                if !out.is_empty() {
-                    out.push('\n')
-                }
-                out.push_str(scope::clip(line, remaining.saturating_sub(1)).0);
-                actual = idx + 1;
-            }
-            (out, actual)
-        };
-        if parsed < 128 {
-            parsed += 1;
-            if let Ok(file) = parse(path, &text, 300) {
-                report.incomplete |= file.parse_errors || file.truncated;
-                for i in &active {
-                    for sym in &file.symbols {
-                        if sym.name != keys[*i] {
-                            continue;
-                        }
-                        let q = names[*i].replace("::", ".");
-                        let rank = if sym.qualified_name == q {
-                            0
-                        } else if sym.qualified_name.ends_with(&format!(".{q}")) {
-                            1
-                        } else {
-                            2
-                        };
-                        let (body, end) =
-                            excerpt(sym.start_line, sym.end_line.min(sym.start_line + 11), 650);
-                        declarations[*i].push((
-                            rank,
-                            Located {
-                                path: scope::display(path),
-                                name: sym.qualified_name.clone(),
-                                kind: sym.kind.clone(),
-                                start_line: sym.start_line,
-                                end_line: end,
-                                excerpt: body,
-                            },
-                        ));
-                        if declarations[*i].len() > 100 {
-                            declarations[*i].truncate(100);
-                            report.incomplete = true
-                        }
-                    }
-                }
-            } else {
-                report.incomplete = true
-            }
-        } else {
-            report.incomplete = true
-        }
-        for i in active {
-            // Exact lexical references may include assignments and call sites.
-            // Do not claim that they are resolved definitions.
-            for (n, line) in lines.iter().enumerate() {
-                let key = &keys[i];
-                if !line
-                    .split(|c: char| !c.is_alphanumeric() && c != '_')
-                    .any(|w| w == key)
-                {
-                    continue;
-                }
-                let trimmed = line.trim_start();
-                let rank = if trimmed.starts_with(key.as_str())
-                    && trimmed[key.len()..].trim_start().starts_with('=')
-                {
-                    0
-                } else if trimmed.starts_with("const ") || trimmed.starts_with("static ") {
-                    1
-                } else {
-                    2
-                };
-                let (body, end) = excerpt(n + 1, (n + 3).min(lines.len()), 480);
-                let candidate = (
-                    rank,
-                    Located {
-                        path: scope::display(path),
-                        name: names[i].clone(),
-                        kind: "literal_reference".into(),
-                        start_line: n + 1,
-                        end_line: end,
-                        excerpt: body,
-                    },
-                );
-                refs[i].push(candidate);
-                if refs[i].len() > 30 {
-                    refs[i].sort_by_key(|(r, h)| (*r, h.path.clone(), h.start_line));
-                    refs[i].truncate(15);
-                }
-            }
-        }
-    }
-    for (i, group) in report.groups.iter_mut().enumerate() {
-        let hits = if declarations[i].is_empty() {
-            &mut refs[i]
-        } else {
-            &mut declarations[i]
-        };
-        hits.sort_by_key(|(rank, h)| (*rank, h.path.clone(), h.start_line));
-        group.hits = hits.drain(..).take(limit).map(|(_, h)| h).collect();
-    }
-    Ok(report)
-}
+#[path = "code_index.rs"]
+mod index;
+pub use index::{IndexStats, SymbolIndex};

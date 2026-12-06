@@ -4,7 +4,7 @@ Marketplace de plugins e skills para agentes de IA no Codex.
 
 | Plugin | Versão | Descrição |
 | --- | --- | --- |
-| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.6.1 | Adoção documental, migração e inteligência local de projetos. |
+| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.7.0 | Adoção documental, migração e inteligência local de projetos. |
 
 ## Instalação e atualização
 
@@ -28,14 +28,14 @@ Execute uma vez o script da instalação e repita após cada atualização:
 
 ```powershell
 $homeCodex = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
-$plugin = Join-Path $homeCodex 'plugins/cache/filaupe-skills/doc-atlas/0.6.1'
+$plugin = Join-Path $homeCodex 'plugins/cache/filaupe-skills/doc-atlas/0.7.0'
 & (Join-Path $plugin 'scripts/register-mcp.ps1')
 ```
 
 Linux/macOS:
 
 ```sh
-sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.6.1/scripts/register-mcp.sh"
+sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.7.0/scripts/register-mcp.sh"
 ```
 
 O registro é independente da instalação da skill. Não fixe o cwd na pasta do plugin. Abra uma nova sessão no projeto. Não há hooks ou mudanças no AGENTS global. Use `codex mcp remove docatlas` para remover o servidor. Consulte [MCP](plugins/doc-atlas/references/mcp.md) e [perfil compacto opcional](plugins/doc-atlas/references/ativacao.md).
@@ -70,7 +70,11 @@ A invocação explícita sem tarefa mais restrita inicia o setup: identifica o h
 
 O guia de adoção instala um protocolo obrigatório de primeira recuperação pela DocAtlas em tarefas pertinentes, com fallback MCP → CLI → índice e exceções para leituras simples ou contexto suficiente. Não é necessário invocar a skill novamente nas sessões posteriores. O schema documental permanece 2; migre o guia em projetos existentes por uma nova adoção. Veja [adoção](plugins/doc-atlas/references/adocao.md) e [estrutura](plugins/doc-atlas/references/estrutura.md).
 
-## Núcleo nativo 0.6.1
+### Adoção segura
+
+Migração conduzida pelo agente com diagnóstico inicial, preparação em cópia isolada, validação e plano reversível. O protocolo no AGENTS.md pode ser instalado independentemente da conformidade documental. Catálogos de acervo opcionais permitem preservar originais históricos nos caminhos existentes. O núcleo Rust permanece somente leitura. Veja [transação](plugins/doc-atlas/references/transacao.md) e [estrutura](plugins/doc-atlas/references/estrutura.md).
+
+## Núcleo nativo 0.7.0
 
 - Busca BM25 por seções (Tantivy), aliases, referências ao código, relações e cache incremental; persistência opcional fora do projeto, controlada pelo host.
 - `project_context` reúne recuperação documental, descoberta de símbolos, mapas de arquivos, análise de impacto, auditoria e leitura de seções. Ferramentas anteriores permanecem disponíveis.

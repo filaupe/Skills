@@ -392,13 +392,14 @@ dependencies = [
 
 [[package]]
 name = "docatlas"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "clap",
  "fs2",
  "ignore",
  "percent-encoding",
  "pulldown-cmark",
+ "rayon",
  "rmcp",
  "serde",
  "serde_json",

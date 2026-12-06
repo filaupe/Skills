@@ -1,12 +1,13 @@
 [package]
 name = "docatlas"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.90"
 description = "Native read-only project context and documentation validation for DocAtlas"
 license = "Unlicense"
 
 [dependencies]
+rayon = "=1.12.0"
 tantivy = { version = "=0.25.0", default-features = false, features = ["lz4-compression", "mmap"] }
 sha2 = "=0.10.9"
 fs2 = "=0.4.3"

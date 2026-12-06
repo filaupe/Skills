@@ -1,6 +1,6 @@
 use crate::markdown::{self, Document, Link, Target};
 use crate::scope::{self, Project};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -25,12 +25,15 @@ impl Default for Limits {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub struct Issue {
+    pub code: String,
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_state: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -39,10 +42,28 @@ pub struct Metrics {
     pub indexes: usize,
     pub routes: usize,
     pub markdown_read: usize,
+    pub archived_in_place: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ValidationContext {
+    pub hub: String,
+    pub scopes: Vec<String>,
+    pub excludes: Vec<String>,
+    pub allow_legacy: bool,
+    pub index_chars: usize,
+    pub index_entries: usize,
+    pub doc_chars: usize,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Report {
+    pub diagnostic_schema: u32,
+    pub context: ValidationContext,
+    pub error_counts: BTreeMap<String, usize>,
+    pub warning_counts: BTreeMap<String, usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<crate::validation_delta::Comparison>,
     pub ok: bool,
     pub error_count: usize,
     pub warning_count: usize,
@@ -58,6 +79,7 @@ pub struct Validator {
     limits: Limits,
     allow_legacy: bool,
     coverage: BTreeSet<PathBuf>,
+    archived_in_place: usize,
     documents: BTreeMap<PathBuf, Arc<Document>>,
     failed: BTreeSet<PathBuf>,
     indexes: BTreeSet<PathBuf>,
@@ -75,6 +97,7 @@ impl Validator {
             limits,
             allow_legacy,
             coverage: BTreeSet::new(),
+            archived_in_place: 0,
             documents: BTreeMap::new(),
             failed: BTreeSet::new(),
             indexes: BTreeSet::new(),
@@ -85,8 +108,17 @@ impl Validator {
         }
     }
 
-    fn issue(&mut self, error: bool, path: &Path, line: Option<usize>, message: impl Into<String>) {
+    fn issue(
+        &mut self,
+        error: bool,
+        code: &'static str,
+        path: &Path,
+        line: Option<usize>,
+        message: impl Into<String>,
+    ) {
         let issue = Issue {
+            code: code.to_owned(),
+            baseline_state: None,
             path: scope::display(path),
             line,
             message: message.into(),
@@ -109,11 +141,12 @@ impl Validator {
             Ok(text) => {
                 let doc = Arc::new(markdown::parse(&text));
                 for problem in &doc.problems {
-                    self.issue(true, path, None, problem);
+                    self.issue(true, "invalid_metadata", path, None, problem);
                 }
                 if doc.index.is_none() && doc.chars > self.limits.doc_chars {
                     self.issue(
                         false,
+                        "long_document",
                         path,
                         None,
                         format!(
@@ -127,7 +160,7 @@ impl Validator {
             }
             Err(error) => {
                 self.failed.insert(path.to_owned());
-                self.issue(true, path, None, error);
+                self.issue(true, "read_failure", path, None, error);
                 None
             }
         }
@@ -137,7 +170,13 @@ impl Validator {
         let (target, anchor) = match markdown::resolve(source, &link.target) {
             Ok(Target::External) => {
                 if route {
-                    self.issue(true, source, Some(link.line), "index route must be local");
+                    self.issue(
+                        true,
+                        "external_route",
+                        source,
+                        Some(link.line),
+                        "index route must be local",
+                    );
                 }
                 return None;
             }
@@ -145,6 +184,7 @@ impl Validator {
             Err(e) => {
                 self.issue(
                     true,
+                    "invalid_link",
                     source,
                     Some(link.line),
                     format!("invalid local link {}: {e}", link.target),
@@ -157,6 +197,7 @@ impl Validator {
             Err(e) => {
                 self.issue(
                     true,
+                    "broken_link",
                     source,
                     Some(link.line),
                     format!("broken or unsafe link {}: {e}", link.target),
@@ -167,24 +208,27 @@ impl Validator {
         if route && !metadata.is_file() {
             self.issue(
                 true,
+                "invalid_route",
                 source,
                 Some(link.line),
                 "index route must point to a file",
             );
             return None;
         }
-        if route && !scope::in_archive(source) && scope::archive_original(&target) {
+        if route && !self.project.is_archive_catalog(source) && self.project.is_archived(&target) {
             self.issue(
                 true,
+                "archive_in_active_catalog",
                 source,
                 Some(link.line),
                 "raw archive material must not be in the main catalog",
             );
             return None;
         }
-        if route && !scope::markdown(&target) && !scope::in_archive(source) {
+        if route && !scope::markdown(&target) && !self.project.is_archive_catalog(source) {
             self.issue(
                 true,
+                "non_markdown_route",
                 source,
                 Some(link.line),
                 "canonical routes must point to Markdown",
@@ -193,12 +237,13 @@ impl Validator {
         }
         if route
             && scope::markdown(&target)
-            && !scope::archive_original(&target)
+            && !self.project.is_archived(&target)
             && !self.coverage.contains(&target)
             && target != self.hub
         {
             self.issue(
                 true,
+                "route_outside_scope",
                 source,
                 Some(link.line),
                 format!(
@@ -210,7 +255,7 @@ impl Validator {
         }
         if !anchor.is_empty()
             && scope::markdown(&target)
-            && !scope::archive_original(&target)
+            && !self.project.is_archived(&target)
             && !link.image
         {
             if self.coverage.contains(&target) || target == self.hub || target == source {
@@ -218,6 +263,7 @@ impl Validator {
                     if !doc.anchors.contains(&anchor) {
                         self.issue(
                             true,
+                            "missing_anchor",
                             source,
                             Some(link.line),
                             format!("anchor not found: {}", link.target),
@@ -227,6 +273,7 @@ impl Validator {
             } else {
                 self.issue(
                     false,
+                    "unchecked_anchor",
                     source,
                     Some(link.line),
                     format!(
@@ -241,14 +288,20 @@ impl Validator {
 
     fn visit(&mut self, path: &Path, depth: usize) {
         if self.active.contains(path) {
-            self.issue(true, path, None, "index cycle");
+            self.issue(true, "index_cycle", path, None, "index cycle");
             return;
         }
         if self.indexes.contains(path) {
             return;
         }
         if depth > 64 {
-            self.issue(true, path, None, "index nesting limit exceeded");
+            self.issue(
+                true,
+                "index_nesting_limit",
+                path,
+                None,
+                "index nesting limit exceeded",
+            );
             return;
         }
         let Some(doc) = self.load(path) else { return };
@@ -266,6 +319,7 @@ impl Validator {
             {
                 self.issue(
                     true,
+                    "invalid_schema",
                     path,
                     None,
                     "hub requires documentation_schema: 2 (future schemas are not downgraded)",
@@ -274,6 +328,7 @@ impl Validator {
         } else if doc.metadata.contains_key("documentation_schema") {
             self.issue(
                 true,
+                "misplaced_schema",
                 path,
                 None,
                 "documentation_schema is allowed only in the hub",
@@ -282,6 +337,7 @@ impl Validator {
         if doc.chars > self.limits.index_chars {
             self.issue(
                 false,
+                "long_index",
                 path,
                 None,
                 format!(
@@ -295,6 +351,7 @@ impl Validator {
                 if rows.len() > self.limits.index_entries {
                     self.issue(
                         false,
+                        "large_index",
                         path,
                         None,
                         format!(
@@ -308,12 +365,13 @@ impl Validator {
                     let Some(target) = self.check_link(path, link, true) else {
                         continue;
                     };
-                    if scope::archive_original(&target) || !scope::markdown(&target) {
+                    if self.project.is_archived(&target) || !scope::markdown(&target) {
                         continue;
                     }
                     if self.routes.contains_key(&target) {
                         self.issue(
                             true,
+                            "duplicate_route",
                             path,
                             Some(link.line),
                             format!("duplicate route: {}", scope::display(&target)),
@@ -328,17 +386,31 @@ impl Validator {
                     }
                 }
             }
-            Some(Err(e)) => self.issue(true, path, None, e),
-            None => self.issue(true, path, None, "missing doc-atlas:index block"),
+            Some(Err(e)) => self.issue(true, "invalid_index", path, None, e),
+            None => self.issue(
+                true,
+                "missing_index",
+                path,
+                None,
+                "missing doc-atlas:index block",
+            ),
         }
         self.active.remove(path);
     }
 
     pub fn run(mut self) -> Report {
         let inventory = self.project.inventory(true);
+        self.archived_in_place = inventory.archived_paths.len();
         self.coverage = inventory.paths;
         for problem in inventory.problems {
-            self.issue(true, Path::new(""), None, problem);
+            let code = if problem.starts_with("archive catalog")
+                || problem.starts_with("in-place archive")
+            {
+                "invalid_archive_catalog"
+            } else {
+                "inventory_failure"
+            };
+            self.issue(true, code, Path::new(""), None, problem);
         }
         let hub = self.hub.clone();
         self.visit(&hub, 0);
@@ -346,20 +418,33 @@ impl Validator {
         for path in paths {
             if let Some(doc) = self.load(&path) {
                 if !self.indexes.contains(&path) && !self.routes.contains_key(&path) {
-                    self.issue(true, &path, None, "document is not indexed");
+                    self.issue(
+                        true,
+                        "unindexed_document",
+                        &path,
+                        None,
+                        "document is not indexed",
+                    );
                 }
                 if !self.indexes.contains(&path)
                     && doc.metadata.contains_key("documentation_schema")
                 {
                     self.issue(
                         true,
+                        "misplaced_schema",
                         &path,
                         None,
                         "documentation_schema is allowed only in the hub",
                     );
                 }
                 if !self.indexes.contains(&path) && doc.index.is_some() {
-                    self.issue(true, &path, None, "index is not reachable from the hub");
+                    self.issue(
+                        true,
+                        "unreachable_index",
+                        &path,
+                        None,
+                        "index is not reachable from the hub",
+                    );
                 }
                 for link in &doc.links {
                     self.check_link(&path, link, false);
@@ -375,13 +460,14 @@ impl Validator {
             .collect();
         for (path, doc) in docs {
             for warning in crate::metadata::warnings(&self.project, &doc.metadata) {
-                self.issue(false, &path, None, warning);
+                self.issue(false, "optional_metadata", &path, None, warning);
             }
             if let Some(value) = doc.metadata.get("id") {
                 if let Some(id) = markdown::scalar(value) {
                     if let Some(first) = ids.get(&id) {
                         self.issue(
                             true,
+                            "duplicate_id",
                             &path,
                             None,
                             format!("duplicate id {id}: {}", scope::display(first)),
@@ -390,7 +476,7 @@ impl Validator {
                         ids.insert(id, path.clone());
                     }
                 } else {
-                    self.issue(true, &path, None, "invalid id");
+                    self.issue(true, "invalid_id", &path, None, "invalid id");
                 }
             }
             if let Some(value) = doc.metadata.get("depends_on") {
@@ -399,17 +485,35 @@ impl Validator {
                         if let Some(id) = markdown::scalar(value) {
                             deps.push((path.clone(), id));
                         } else {
-                            self.issue(true, &path, None, "invalid depends_on entry");
+                            self.issue(
+                                true,
+                                "invalid_dependency",
+                                &path,
+                                None,
+                                "invalid depends_on entry",
+                            );
                         }
                     }
                 } else if !value.is_null() {
-                    self.issue(true, &path, None, "depends_on must be a YAML sequence");
+                    self.issue(
+                        true,
+                        "invalid_dependency",
+                        &path,
+                        None,
+                        "depends_on must be a YAML sequence",
+                    );
                 }
             }
         }
         for (path, id) in deps {
             if !ids.contains_key(&id) {
-                self.issue(true, &path, None, format!("missing dependency: {id}"));
+                self.issue(
+                    true,
+                    "missing_dependency",
+                    &path,
+                    None,
+                    format!("missing dependency: {id}"),
+                );
             }
         }
         // Check discovery without requiring either root README or AGENTS to exist.
@@ -425,12 +529,52 @@ impl Validator {
                         matches!(markdown::resolve(path, &link.target), Ok(Target::Local { path, .. }) if path == hub)
                     });
                     if !points_to_hub {
-                        self.issue(false, path, None, "no direct link to the documentation hub");
+                        self.issue(
+                            false,
+                            "missing_hub_link",
+                            path,
+                            None,
+                            "no direct link to the documentation hub",
+                        );
                     }
                 }
-                Err(e) => self.issue(false, path, None, e),
+                Err(e) => self.issue(false, "discovery_read_failure", path, None, e),
             }
         }
+        fn counts(issues: &BTreeSet<Issue>) -> BTreeMap<String, usize> {
+            let mut m = BTreeMap::new();
+            for i in issues {
+                *m.entry(i.code.clone()).or_default() += 1;
+            }
+            m
+        }
+        let error_counts = counts(&self.errors);
+        let warning_counts = counts(&self.warnings);
+        let mut scopes: Vec<_> = self
+            .project
+            .scopes
+            .iter()
+            .map(|p| scope::display(p))
+            .collect();
+        scopes.sort();
+        scopes.dedup();
+        let mut excludes: Vec<_> = self
+            .project
+            .exclusions()
+            .iter()
+            .map(|p| scope::display(p))
+            .collect();
+        excludes.sort();
+        excludes.dedup();
+        let context = ValidationContext {
+            hub: scope::display(&self.hub),
+            scopes,
+            excludes,
+            allow_legacy: self.allow_legacy,
+            index_chars: self.limits.index_chars,
+            index_entries: self.limits.index_entries,
+            doc_chars: self.limits.doc_chars,
+        };
         let error_count = self.errors.len();
         let warning_count = self.warnings.len();
         let max = self.limits.max_issues;
@@ -441,6 +585,11 @@ impl Validator {
             .take(max.saturating_sub(errors.len()))
             .collect();
         Report {
+            diagnostic_schema: 1,
+            context,
+            error_counts,
+            warning_counts,
+            comparison: None,
             ok: error_count == 0,
             error_count,
             warning_count,
@@ -452,6 +601,7 @@ impl Validator {
                 indexes: self.indexes.len(),
                 routes: self.routes.len(),
                 markdown_read: self.documents.len(),
+                archived_in_place: self.archived_in_place,
             },
         }
     }

@@ -1053,3 +1053,238 @@ fn context_bilingual_routing_and_expansion() {
     let body = data(&r)["text"].as_str().unwrap().to_owned();
     assert!(body.contains("No matching evidence"), "{body}");
 }
+
+#[test]
+fn explicit_archive_catalog_preserves_originals_without_active_id_collisions() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(
+            &[("Current", "active.md"), ("Archive", "_archive/index.md")],
+            Some(2),
+        ),
+    );
+    put(
+        r,
+        "docs/active.md",
+        "---\nid: current-contract\n---\n# Current\n\nACTIVE-731.\n",
+    );
+    put(r, "docs/history/handoff.md", "---\nid: current-contract\n---\n# Old handoff\n\nHISTORICAL-492.\n[Old machine](C:/obsolete/notes.md)\n");
+    let original = fs::read(r.join("docs/history/handoff.md")).unwrap();
+    put(
+        r,
+        "docs/_archive/index.md",
+        format!(
+            "---\narchive_in_place: true\n---\n\n{}",
+            index(&[("Historical handoff", "../history/handoff.md")], None)
+        ),
+    );
+    let result = run(r, "validate", &[]);
+    assert!(result.status.success(), "{:?}", data(&result));
+    assert_eq!(data(&result)["metrics"]["archived_in_place"], 1);
+    let inventory = data(&run(r, "inventory", &[]));
+    assert_eq!(inventory["archived_in_place"], 1);
+    assert!(!inventory["paths"].to_string().contains("handoff.md"));
+    for args in [
+        vec!["--query", "HISTORICAL-492"],
+        vec!["--query", "HISTORICAL-492", "--indexed"],
+    ] {
+        let result = run(r, "find", &args);
+        assert!(result.status.success(), "{:?}", result);
+        assert!(!String::from_utf8_lossy(&result.stdout).contains("HISTORICAL-492."));
+    }
+    let result = run(r, "context", &["--query", "HISTORICAL-492", "--brief"]);
+    assert!(!String::from_utf8_lossy(&result.stdout).contains("HISTORICAL-492."));
+    let result = run(
+        r,
+        "context",
+        &["--section", "docs/history/handoff.md", "--brief"],
+    );
+    assert!(!String::from_utf8_lossy(&result.stdout).contains("HISTORICAL-492."));
+    assert_eq!(
+        fs::read(r.join("docs/history/handoff.md")).unwrap(),
+        original
+    );
+    // An active route and an archival classification cannot coexist.
+    put(
+        r,
+        "docs/README.md",
+        index(
+            &[
+                ("Current", "active.md"),
+                ("Old", "history/handoff.md"),
+                ("Archive", "_archive/index.md"),
+            ],
+            Some(2),
+        ),
+    );
+    assert!(has(&data(&run(r, "validate", &[])), "raw archive material"));
+    // Invalid catalog fails closed, keeping documents in the active inventory.
+    put(
+        r,
+        "docs/_archive/index.md",
+        format!(
+            "---\narchive_in_place: true\n---\n\n{}",
+            index(
+                &[("Old", "../history/handoff.md"), ("Hub", "../README.md")],
+                None
+            )
+        ),
+    );
+    let report = data(&run(r, "validate", &[]));
+    assert!(has(&report, "in-place route must name"));
+    assert_eq!(report["metrics"]["archived_in_place"], 0);
+    assert!(has(&report, "duplicate id"));
+}
+
+#[test]
+fn in_place_archive_registry_is_honored_in_narrow_scopes_and_removal() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(r, "docs/area/current.md", "# Current\n\nSCOPE-ALPHA.\n");
+    put(r, "docs/area/old.md", "# Old\n\nSCOPE-HISTORICAL-781.\n");
+    put(
+        r,
+        "docs/_archive/index.md",
+        format!(
+            "---\narchive_in_place: true\n---\n\n{}",
+            index(&[("Old", "../area/old.md")], None)
+        ),
+    );
+    let inventory = data(&run(r, "inventory", &["--scope", "docs/area"]));
+    assert_eq!(inventory["archived_in_place"], 1);
+    assert_eq!(inventory["total"], 1);
+    let cache = d.path().join("cache-outside");
+    // A separate CLI call must observe changes in the registry.
+    let result = run(
+        r,
+        "find",
+        &[
+            "--scope",
+            "docs/area",
+            "--query",
+            "SCOPE-HISTORICAL-781",
+            "--indexed",
+        ],
+    );
+    assert!(!String::from_utf8_lossy(&result.stdout).contains("SCOPE-HISTORICAL-781."));
+    fs::remove_file(r.join("docs/_archive/index.md")).unwrap();
+    let result = run(
+        r,
+        "find",
+        &[
+            "--scope",
+            "docs/area",
+            "--query",
+            "SCOPE-HISTORICAL-781",
+            "--indexed",
+        ],
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("SCOPE-HISTORICAL-781."));
+    assert!(!cache.exists());
+}
+
+#[test]
+fn validation_baseline_identifies_new_resolved_and_persisting_errors() {
+    let d = TempDir::new().unwrap();
+    let root = d.path().join("project");
+    put(
+        &root,
+        "docs/README.md",
+        index(&[("Current", "current.md")], Some(1)),
+    );
+    put(
+        &root,
+        "docs/current.md",
+        "# Current\n\n[Broken](missing.md)\n[Resolved](now.md)\n",
+    );
+    let before = run(
+        &root,
+        "validate",
+        &["--allow-legacy", "--max-issues", "10000"],
+    );
+    assert_eq!(before.status.code(), Some(1));
+    assert_eq!(data(&before)["error_counts"]["broken_link"], 2);
+    let report = d.path().join("baseline.json");
+    fs::write(&report, &before.stdout).unwrap();
+    put(
+        &root,
+        "docs/current.md",
+        "# Current\n\nNew intro.\n\n[Broken](missing.md)\n[New](another.md)\n",
+    );
+    let out = run(
+        &root,
+        "validate",
+        &[
+            "--allow-legacy",
+            "--max-issues",
+            "10000",
+            "--baseline",
+            report.to_str().unwrap(),
+        ],
+    );
+    let after = data(&out);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(after["comparison"]["errors"]["preexisting"], 1);
+    assert_eq!(after["comparison"]["errors"]["introduced"], 1);
+    assert_eq!(after["comparison"]["errors"]["resolved"], 1);
+    assert_eq!(after["error_count"], 2);
+    assert!(after["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["baseline_state"] == "introduced"
+            && i["message"].as_str().unwrap().contains("another.md")));
+    assert_eq!(
+        run(
+            &root,
+            "validate",
+            &[
+                "--max-issues",
+                "10000",
+                "--baseline",
+                report.to_str().unwrap()
+            ]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    assert_eq!(
+        run(
+            &root,
+            "validate",
+            &[
+                "--allow-legacy",
+                "--max-issues",
+                "1",
+                "--baseline",
+                report.to_str().unwrap()
+            ]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn ignored_archive_registry_does_not_hide_documents() {
+    let d = TempDir::new().unwrap();
+    let root = d.path();
+    put(root, "docs/current.md", "# Current\n\nVISIBLE-821.\n");
+    put(
+        root,
+        "docs/_archive/index.md",
+        format!(
+            "---\narchive_in_place: true\n---\n\n{}",
+            index(&[("Wrongly hidden", "../current.md")], None)
+        ),
+    );
+    put(root, ".gitignore", "docs/_archive/\n");
+    let inv = data(&run(root, "inventory", &[]));
+    assert_eq!(inv["archived_in_place"], 0);
+    assert!(inv["paths"].to_string().contains("current.md"));
+}

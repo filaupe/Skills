@@ -96,6 +96,30 @@ Classifique pela necessidade do leitor, não pelo nome da pasta. O campo é um r
 
 Documente somente fatos verificáveis. Preserve decisões, alternativas, consequências, créditos e origem; comandos devem ter fonte no projeto, sem executá-los. Não invente fluxos, critérios ou métricas. Use links Markdown relativos, valide caminhos e âncoras; URLs externas não são acessadas pelo validador.
 
-## Acervos
+## Acervos e documentos históricos
 
-Use acervos apenas quando houver material real histórico, conflitante, externo ou sem destino seguro. Preserve bytes e autoria dos originais. Catalogue origem e relação com documentos canônicos; não arquive automaticamente toda normalização. Preserve divergências e datas comprovadas. Acervos são consultados apenas por necessidade histórica/evidência. O validador reconhece diretórios `_archive` e não lê seus originais.
+Distingua três situações por evidências do conteúdo, autoria, data, finalidade e referências, não por nome de pasta:
+
+- **Ativo:** contrato, instrução ou conhecimento vigente; mantenha rota canônica e validação completa.
+- **Histórico útil:** decisão, changelog ou explicação histórica ainda usada como referência. Mantenha rota canônica, IDs únicos e links/dependências válidos. O fato de ser antigo não torna um documento acervo bruto.
+- **Original de acervo:** snapshot, handoff, fonte externa ou registro histórico preservado por proveniência, sem afirmar comportamento vigente. Preserve bytes, IDs, caminhos e autoria. Não use acervo como forma de ocultar erro de documento ativo.
+
+O padrão `_archive` continua disponível. Para preservar caminhos existentes, declare explicitamente originais históricos em um catálogo gerenciado `<escopo>/_archive/index.md` com front matter `archive_in_place: true`. O catálogo deve ser alcançável pelo hub e suas rotas devem indicar arquivos existentes. O validador reconhece os arquivos originais declarados no catálogo, inclusive em subcatálogos `index.md` alcançáveis dentro da árvore `_archive`, sem precisar movê-los. As descrições da tabela devem explicar a origem e finalidade histórica.
+
+~~~markdown
+---
+archive_in_place: true
+---
+
+# Acervo histórico
+
+<!-- doc-atlas:index -->
+| Assunto | Quando consultar | Documento / seção |
+| --- | --- | --- |
+| Registro antigo | Histórico; snapshot de uma decisão substituída | [Original](../historico/registro.md) |
+<!-- /doc-atlas:index -->
+~~~
+
+O caminho é relativo ao catálogo. Para originais in-place, a rota deve apontar para arquivo Markdown inteiro no escopo, sem fragmentos, globs, diretórios, links simbólicos ou nomes reservados README.md, AGENTS.md e index.md. Não use tabela de acervo para links de referência a documentos ativos; esses links ficam fora do bloco gerenciado. Catálogos ignorados não classificam arquivos. Catálogo inválido não autoriza omissão de documentos: o diagnóstico indica a falha. Uma rota ativa para original de acervo é erro.
+
+Originais de acervo não entram na busca canônica, no grafo ativo, na cobertura obrigatória ou na checagem de unicidade de IDs e links internos. O catálogo e seus caminhos são validados, e o relatório indica a quantidade de originais preservados in-place. Isso não comprova que os links históricos internos são atuais; não reescreva ou siga links absolutos de snapshots automaticamente. Dependências de documentos ativos continuam exigindo IDs ativos válidos. Leia um original explicitamente apenas para tarefa histórica autorizada, com ferramentas de arquivo de escopo limitado. Não arquive decisões ou contratos ainda utilizados só porque contêm erros.

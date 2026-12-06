@@ -1,4 +1,4 @@
-# DocAtlas MCP (0.6.1)
+# DocAtlas MCP (0.7.0)
 
 Servidor local STDIO em Rust/RMCP. Não acessa a rede, não escreve no projeto, não executa comandos encontrados nos documentos e não instala runtimes. A skill realiza a adoção e alterações documentais autorizadas; não confunda setup com consulta MCP.
 
@@ -9,6 +9,8 @@ Execute os scripts `scripts/register-mcp.ps1` ou `scripts/register-mcp.sh` da in
 ## Ferramenta principal
 
 `project_context` combina até oito itens por grupo: `queries` para assuntos documentais, `symbols` para identificadores reais, `files` para mapas sintáticos, `changed` para impacto em documentos, `audit_index` para auditar o hub e `sections` para seções conhecidas. Use somente grupos pertinentes. `max_chars` padrão adaptativo 1200–4000 conforme o número de itens, ajustado ao intervalo 256–12000. Use tópicos curtos no idioma do projeto (por exemplo, `inventory storage`, não a pergunta completa em português se os documentos estão em inglês). A busca continua lexical, com vocabulário técnico PT/EN limitado por conceito. Use `request` para uma pergunta natural em vez de campos estruturados; consultas inequívocas com caminhos/identificadores explícitos podem ser roteadas. `expand: true` amplia para até dois candidatos por tópico e três por símbolo, orçamento padrão 2400–8000. Resultados parciais e coincidências bilíngues não comprovam relevância semântica. Confira cada evidência e refine apenas consultas insuficientes. O orçamento é repartido pelos grupos e pelas consultas; a saída indica truncamento. O servidor retorna evidências limitadas, não interpretações garantidas. Veja [adoção](adocao.md) e [ativação](ativacao.md).
+
+A busca de símbolos usa índice lexical incremental e cache de declarações por conteúdo. `source_scopes` limita a descoberta a diretórios de código conhecidos. Resultados ambíguos indicam necessidade de qualificação; o cache de símbolos pode persistir com `--cache-dir` privado. Veja [código e impacto](codigo-e-impacto.md).
 
 ## Compatibilidade e operações especializadas
 

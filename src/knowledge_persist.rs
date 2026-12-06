@@ -195,6 +195,7 @@ impl Persistent {
             if normalized != *path
                 || !scope::markdown(path)
                 || scope::in_archive(path)
+                || project.is_archived(path)
                 || !project.scopes.iter().any(|s| path.starts_with(s))
                 || project.is_excluded(path)
             {

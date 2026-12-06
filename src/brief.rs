@@ -107,7 +107,13 @@ pub fn section(result: &retrieve::Section) {
 pub fn validate(report: &validate::Report) {
     for issue in &report.errors {
         println!(
-            "ERROR {}{}: {}",
+            "ERROR [{}{}] {}{}: {}",
+            safe(&issue.code),
+            issue
+                .baseline_state
+                .as_deref()
+                .map(|s| format!("/{s}"))
+                .unwrap_or_default(),
             safe(&issue.path),
             issue.line.map(|n| format!(":{n}")).unwrap_or_default(),
             safe(&issue.message)
@@ -115,10 +121,32 @@ pub fn validate(report: &validate::Report) {
     }
     for issue in &report.warnings {
         println!(
-            "WARN {}{}: {}",
+            "WARN [{}{}] {}{}: {}",
+            safe(&issue.code),
+            issue
+                .baseline_state
+                .as_deref()
+                .map(|s| format!("/{s}"))
+                .unwrap_or_default(),
             safe(&issue.path),
             issue.line.map(|n| format!(":{n}")).unwrap_or_default(),
             safe(&issue.message)
+        );
+    }
+    if let Some(delta) = &report.comparison {
+        println!(
+            "Errors vs baseline: {} preexisting, {} introduced, {} resolved",
+            delta.errors.preexisting, delta.errors.introduced, delta.errors.resolved
+        );
+        println!(
+            "Warnings vs baseline: {} preexisting, {} introduced, {} resolved",
+            delta.warnings.preexisting, delta.warnings.introduced, delta.warnings.resolved
+        );
+    }
+    if report.metrics.archived_in_place > 0 {
+        println!(
+            "{} historical files retained in place",
+            report.metrics.archived_in_place
         );
     }
     println!(

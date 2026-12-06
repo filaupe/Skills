@@ -7,3 +7,5 @@
 - Preserve `id`, `aliases`, `depends_on`, `code_refs` e `doc_type` quando válidos. Acrescente campos só com evidência e utilidade; não padronize metadados em massa. Em renomeações/remoções de código ou documentos, confira as referências declaradas afetadas e atualize somente as comprovadas. A auditoria sinaliza referências de código ausentes como possíveis problemas de manutenção; não prova desatualização sem verificar o conteúdo.
 - Antes de escrever, compare bytes ou conteúdo e confira mudanças concorrentes. Preserve arquivos não afetados e formatação. Quando a atualização exigir reestruturação ampla, use $doc-atlas-setup apenas se autorizado.
 - Valide links locais e referências afetadas; use o validador somente quando útil (a checagem completa de cobertura é uma operação de auditoria). Informe links fora de escopo que não puder corrigir. Nunca altere código por esta operação documental.
+
+- Respeite a classificação de acervo in-place. Não modifique originais históricos nem os transforme em contratos ativos por manutenção rotineira. Alteração da classificação ou migração ampla exige setup autorizado; não use arquivamento para ocultar achados.

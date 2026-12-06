@@ -395,18 +395,36 @@ fn audit_docs(root: &Path, args: AuditArgs) -> Result<String, String> {
     .run();
     // Findings are successful audit results, not transport errors.
     let mut out = format!(
-        "{} errors, {} warnings; {} documents, {} indexes\n",
+        "{} errors, {} warnings; {} documents, {} indexes; {} archived in place\n",
         report.error_count,
         report.warning_count,
         report.metrics.documents_in_scope,
-        report.metrics.indexes
+        report.metrics.indexes,
+        report.metrics.archived_in_place
     );
+    for (kind, counts) in [
+        ("ERROR", &report.error_counts),
+        ("WARN", &report.warning_counts),
+    ] {
+        if !counts.is_empty() {
+            let _ = writeln!(
+                out,
+                "{kind} counts: {}",
+                counts
+                    .iter()
+                    .map(|(code, n)| format!("{code}={n}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+    }
     for (kind, issues) in [("ERROR", &report.errors), ("WARN", &report.warnings)] {
         for issue in issues {
             let location = issue.line.map(|n| format!(":{n}")).unwrap_or_default();
             let _ = writeln!(
                 out,
-                "{kind} {}{location}: {}",
+                "{kind} [{}] {}{location}: {}",
+                clean(&issue.code),
                 clean(&issue.path),
                 clean(&issue.message)
             );
@@ -560,6 +578,8 @@ fn impact_docs(
 struct ContextArgs {
     request: Option<String>,
     #[serde(default)]
+    source_scopes: Vec<String>,
+    #[serde(default)]
     expand: bool,
     #[serde(default)]
     queries: Vec<String>,
@@ -667,6 +687,7 @@ fn project_context(
         &args.files,
         &args.changed,
         &args.scopes,
+        &args.source_scopes,
     ]
     .iter()
     .any(|a| a.len() > 8)
@@ -754,14 +775,25 @@ fn project_context(
     }
     if !args.symbols.is_empty() {
         let portion = share(weights[4]);
-        let project = scope::Project::new(root, &[], &[])?;
-        let report = code::locate(&project, &args.symbols, if expanded { 3 } else { 1 })?;
+        let source_scopes: Vec<_> = args.source_scopes.iter().map(PathBuf::from).collect();
+        let project = scope::Project::new(root, &source_scopes, &[])?;
+        let report = cache.locate_symbols(project, &args.symbols, if expanded { 3 } else { 1 })?;
         let mut body = String::new();
         let per_symbol = (portion.saturating_sub(80) / args.symbols.len()).max(48);
         for g in report.groups {
             let mut one = format!("? {}\n", clean(&g.query));
             if g.hits.is_empty() {
                 one.push_str("No matching source evidence.\n")
+            }
+            if g.qualification_missing {
+                one.push_str("[simple-name match; qualification not confirmed]\n");
+            }
+            if g.ambiguous {
+                let _ = writeln!(
+                    one,
+                    "[{} declarations; narrow source_scopes or qualify name]",
+                    g.declarations
+                );
             }
             for h in g.hits {
                 let _ = writeln!(
@@ -805,6 +837,7 @@ fn schemas() -> Vec<Tool> {
                 "expand":{"type":"boolean","description":"Default false. Use true only to compare additional candidates after insufficient compact evidence."},
                 "queries":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Short independent topics or identifiers; lightweight Portuguese/English technical vocabulary. Prefer exact project terms."},
                 "symbols":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Actual class/function/constant names; path not required."},
+                "source_scopes":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Optional project-relative source directories for symbol discovery only; omit to search the project."},
                 "files":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Known source files for syntax maps."},
                 "changed":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Paths planned for change/rename/removal: find directly and transitively affected documents."},
                 "audit_index":{"type":"string","description":"Audit a managed documentation index, usually docs/README.md, for broken links/orphans."},

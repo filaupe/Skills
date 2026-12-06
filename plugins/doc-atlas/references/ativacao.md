@@ -28,3 +28,5 @@ Para avaliar uso normal, execute primeiro a adoção e teste o cumprimento do gu
 - `scopes`: escopos documentais opcionais; `max_chars`: orçamento global (padrão adaptativo 1200–4000, ajustado ao intervalo 256–12000).
 
 As operações usam limites internos seguros. O parâmetro `request` aceita uma pergunta natural no lugar de entradas estruturadas; `expand: true` amplia somente quando necessário. O CLI oferece `--request` e `--expand`. Não há hooks nem registro global automático. Resultados podem ser incompletos; use ferramentas normais se uma leitura direta for mais simples.
+
+A integração do protocolo pode ser realizada independentemente da migração: um guia instalado não certifica schema 2. Se o hub existir e a estrutura ainda estiver pendente, use recuperação de contexto verificando resultados e avisos. Uma nova consulta não deve iniciar migração automaticamente.

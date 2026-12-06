@@ -1,3 +1,12 @@
+# DocAtlas 0.7.0
+
+- Adoção com diagnóstico inicial, plano, preparação isolada, validação por etapas e reversão; integração independente do protocolo (guia v5).
+- Acervo in-place explícito, sem mover ou reescrever originais históricos.
+- Diagnósticos estruturados e comparação de relatórios completos pelo CLI `validate --baseline`.
+- Aplicador opcional PowerShell para planos Markdown já preparados, com hashes, backups, diário, recuperação e idempotência. Não é um migrador; o núcleo Rust continua somente leitura.
+
+- Descoberta de símbolos por índice lexical incremental e análise sintática seletiva, com reuso de AST e escopos de código opcionais. A busca continua limitada e sintática, não semântica.
+
 # DocAtlas 0.6.1
 
 - Separa a interface de uso em doc-atlas-setup, doc-atlas-audit e doc-atlas-maintain. Binários e referências compartilhados na raiz do plugin; consultas de rotina seguem o AGENTS.md, sem uma skill de busca.

@@ -93,12 +93,15 @@ pub struct Project {
     pub root: PathBuf,
     pub scopes: Vec<PathBuf>,
     excludes: Vec<PathBuf>,
+    pub(crate) archives: crate::archive::ArchivePolicy,
 }
 
 #[derive(Debug, Default, Serialize)]
 pub struct Inventory {
     pub paths: BTreeSet<PathBuf>,
     pub problems: Vec<String>,
+    /// Explicit historical files retained at their original paths.
+    pub archived_paths: BTreeSet<PathBuf>,
 }
 
 impl Project {
@@ -115,17 +118,31 @@ impl Project {
             .iter()
             .map(|p| relative(p))
             .collect::<Result<Vec<_>, _>>()?;
-        let project = Self {
+        let mut project = Self {
             root,
             scopes,
             excludes,
+            archives: Default::default(),
         };
         for scope in &project.scopes {
             if !project.metadata(scope)?.is_dir() {
                 return Err(format!("scope is not a directory: {}", display(scope)));
             }
         }
+        project.archives = crate::archive::ArchivePolicy::discover(&project);
         Ok(project)
+    }
+
+    pub fn is_archived(&self, path: &Path) -> bool {
+        archive_original(path) || self.archives.paths.contains(path)
+    }
+
+    pub fn is_archive_catalog(&self, path: &Path) -> bool {
+        in_archive(path) && !archive_original(path)
+    }
+
+    pub(crate) fn exclusions(&self) -> &[PathBuf] {
+        &self.excludes
     }
 
     pub fn is_excluded(&self, path: &Path) -> bool {
@@ -151,6 +168,13 @@ impl Project {
     }
 
     pub fn read(&self, path: &Path) -> Result<String, String> {
+        if self.is_archived(path) {
+            return Err(format!("not a readable canonical file: {}", display(path)));
+        }
+        self.read_unclassified(path)
+    }
+
+    pub(crate) fn read_unclassified(&self, path: &Path) -> Result<String, String> {
         let metadata = self.metadata(path)?;
         if !metadata.is_file() || archive_original(path) {
             return Err(format!("not a readable canonical file: {}", display(path)));
@@ -178,6 +202,20 @@ impl Project {
     /// Inventory only the explicitly requested paths and their ancestors.
     /// Using the project root as the walk root preserves parent ignore rules.
     pub fn authorized_files(&self, requested: &BTreeSet<PathBuf>) -> Inventory {
+        self.authorized_files_inner(requested, false)
+    }
+    pub(crate) fn visible_archive_catalog(&self, path: &Path) -> bool {
+        self.is_archive_catalog(path)
+            && self
+                .authorized_files_inner(&BTreeSet::from([path.to_owned()]), true)
+                .paths
+                .contains(path)
+    }
+    fn authorized_files_inner(
+        &self,
+        requested: &BTreeSet<PathBuf>,
+        include_archive_indexes: bool,
+    ) -> Inventory {
         let project = self.clone();
         let targets = requested.clone();
         let mut result = Inventory::default();
@@ -193,7 +231,7 @@ impl Project {
                 let Ok(path) = entry.path().strip_prefix(&project.root) else {
                     return false;
                 };
-                if project.is_excluded(path) || in_archive(path) {
+                if project.is_excluded(path) || (!include_archive_indexes && in_archive(path)) {
                     return false;
                 }
                 if !targets.iter().any(|target| target.starts_with(path)) {
@@ -225,6 +263,9 @@ impl Project {
 
     pub fn inventory(&self, include_archive_indexes: bool) -> Inventory {
         let mut result = Inventory::default();
+        result
+            .problems
+            .extend(self.archives.problems.iter().cloned());
         for scope in &self.scopes {
             let project = self.clone();
             let mut walker = WalkBuilder::new(self.root.join(scope));
@@ -252,7 +293,11 @@ impl Project {
                 match item {
                     Ok(entry) if entry.file_type().is_some_and(|t| t.is_file()) => {
                         if let Ok(path) = entry.path().strip_prefix(&self.root) {
-                            if markdown(path) && !archive_original(path) && !self.is_excluded(path)
+                            if self.archives.paths.contains(path) && !self.is_excluded(path) {
+                                result.archived_paths.insert(path.to_owned());
+                            } else if markdown(path)
+                                && !archive_original(path)
+                                && !self.is_excluded(path)
                             {
                                 match self.metadata(path) {
                                     Ok(_) => {

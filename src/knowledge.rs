@@ -1365,14 +1365,38 @@ impl Engine {
 #[derive(Default)]
 pub struct Cache {
     engine: Option<Engine>,
+    symbols: Option<crate::code::SymbolIndex>,
     cache_dir: Option<PathBuf>,
 }
 impl Cache {
     pub fn persistent(cache_dir: Option<PathBuf>) -> Self {
         Self {
             engine: None,
+            symbols: None,
             cache_dir,
         }
+    }
+    pub fn locate_symbols(
+        &mut self,
+        project: scope::Project,
+        names: &[String],
+        limit: usize,
+    ) -> Result<crate::code::LocateReport, String> {
+        if self
+            .symbols
+            .as_ref()
+            .is_none_or(|e| e.project() != &project)
+        {
+            self.symbols = None;
+            self.symbols = Some(crate::code::SymbolIndex::new(
+                project,
+                self.cache_dir.as_deref(),
+            )?);
+        }
+        self.symbols
+            .as_mut()
+            .expect("symbol index")
+            .locate(names, limit)
     }
     pub fn refresh(
         &mut self,

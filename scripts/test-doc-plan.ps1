@@ -1,0 +1,38 @@
+﻿$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
+$repo=(Get-Location).Path
+$helper=Join-Path $repo 'plugins/doc-atlas/scripts/apply-doc-plan.ps1'
+$bin=Join-Path $repo 'target/debug/docatlas.exe'
+if(!(Test-Path -LiteralPath $bin)){throw 'Test binary missing'}
+$base=Join-Path $env:TEMP ('docatlas-transaction-test-'+[guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($base)|Out-Null
+$utf8=[Text.UTF8Encoding]::new($false)
+function Put($r,$p,$v){$f=Join-Path $r $p;[IO.Directory]::CreateDirectory((Split-Path $f -Parent))|Out-Null;[IO.File]::WriteAllText($f,$v,$utf8)}
+function Hash($r,$p){$f=Join-Path $r $p;if(Test-Path -LiteralPath $f -PathType Leaf){return (Get-FileHash -LiteralPath $f).Hash.ToLowerInvariant()};return $null}
+function Snapshot($r){$m=[ordered]@{};Get-ChildItem -LiteralPath $r -Recurse -File -Force|Sort-Object FullName|ForEach-Object{$m[$_.FullName.Substring($r.Length+1)]=(Get-FileHash -LiteralPath $_.FullName).Hash};return $m|ConvertTo-Json -Compress}
+function MakePlan($root,$stage,$mode,$paths,$name){$p=Join-Path $base ($name+'.json');$j=[ordered]@{plan_schema=1;mode=$mode;index='docs/README.md';scopes=@('docs');files=@($paths|ForEach-Object{[ordered]@{path=$_;before=$(if(Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf){Hash $root $_}else{$null});after=(Hash $stage $_)}})};[IO.File]::WriteAllText($p,($j|ConvertTo-Json -Depth 8),$utf8);return $p}
+function Hub($schema,$add){$h=@('---',('documentation_schema: '+$schema),'---','','# Documentation','','<!-- doc-atlas:index -->','| Assunto | Quando consultar | Documento / seção |','| --- | --- | --- |','| Current | Contract | [Current](current.md) |');if($add){$h+='| Other | Other contract | [Other](area/new.md) |'};$h+='<!-- /doc-atlas:index -->';return ($h -join [char]10)+[char]10}
+$guide=@('# Rules','<!-- doc-atlas:agents -->','<!-- doc-atlas:guide-version: 5 -->','Use project_context first when required. [Documentation](docs/README.md).','<!-- /doc-atlas:agents -->') -join [char]10
+function Fixture($name){$root=Join-Path $base ($name+'-root');$stage=Join-Path $base ($name+'-stage');foreach($r in @($root,$stage)){Put $r 'docs/current.md' "# Current$([char]10)$([char]10)CURRENT-731.$([char]10)";Put $r 'docs/README.md' (Hub 1 $false);Put $r 'README.md' "# Project$([char]10)[Docs](docs/README.md)$([char]10)";Put $r 'AGENTS.md' '# Existing rules';Put $r 'src/Service.cs' 'public class Service {}'};[pscustomobject]@{root=$root;stage=$stage;journal=(Join-Path $base ($name+'-journal'))}}
+# A successful migration and exact re-execution.
+$f=Fixture 'apply';Put $f.stage 'docs/README.md' (Hub 2 $true);Put $f.stage 'docs/area/new.md' '# Other';Put $f.stage 'AGENTS.md' $guide
+$plan=MakePlan $f.root $f.stage 'migration' @('docs/README.md','docs/area/new.md','AGENTS.md') 'apply'
+& $helper -ProjectRoot $f.root -StagedRoot $f.stage -Plan $plan -JournalDir $f.journal -Binary $bin
+$after=Snapshot $f.root
+& $helper -ProjectRoot $f.root -StagedRoot $f.stage -Plan $plan -JournalDir (Join-Path $base 'repeat-journal') -Binary $bin
+if((Snapshot $f.root) -cne $after){throw 'Idempotence failed'}
+'APPLY_REPEAT_PASS'
+# Invalid shadow workspace must not modify original.
+$f=Fixture 'invalid';Put $f.stage 'docs/README.md' (Hub 2 $true);$plan=MakePlan $f.root $f.stage 'migration' @('docs/README.md') 'invalid';$before=Snapshot $f.root;$refused=$false;try{& $helper -ProjectRoot $f.root -StagedRoot $f.stage -Plan $plan -JournalDir $f.journal -Binary $bin}catch{$refused=$true;'INVALID_REJECTED '+$_.Exception.Message};if(!$refused -or (Snapshot $f.root) -cne $before){throw 'Invalid staging was applied'}
+# A real-root validation failure after application must roll back all changes.
+$f=Fixture 'rollback';Put $f.root 'docs/unplanned.md' '# Unplanned';Put $f.stage 'docs/README.md' (Hub 2 $true);Put $f.stage 'docs/area/new.md' '# Other';Put $f.stage 'AGENTS.md' $guide;$plan=MakePlan $f.root $f.stage 'migration' @('docs/README.md','docs/area/new.md','AGENTS.md') 'rollback';$before=Snapshot $f.root;$refused=$false;try{& $helper -ProjectRoot $f.root -StagedRoot $f.stage -Plan $plan -JournalDir $f.journal -Binary $bin}catch{$refused=$true;'ROLLBACK_RESULT '+$_.Exception.Message};if(!$refused -or (Snapshot $f.root) -cne $before){throw 'Rollback did not preserve original'};if((Get-Content -LiteralPath (Join-Path $f.journal 'journal.json') -Raw|ConvertFrom-Json).status -ne 'rolled-back'){throw 'Journal missing rollback status'}
+'ROLLBACK_PASS'
+# Separate integration is allowed while schema remains unvalidated.
+$f=Fixture 'integration';Put $f.stage 'AGENTS.md' $guide;$plan=MakePlan $f.root $f.stage 'integration' @('AGENTS.md') 'integration';$old=Hash $f.root 'docs/README.md'
+& $helper -ProjectRoot $f.root -StagedRoot $f.stage -Plan $plan -JournalDir $f.journal -Binary $bin
+if((Hash $f.root 'docs/README.md') -ne $old){throw 'Integration modified schema'}
+'INTEGRATION_PASS'
+# Concurrent modifications invalidate preconditions.
+$f=Fixture 'concurrent';Put $f.stage 'docs/README.md' (Hub 2 $false);$plan=MakePlan $f.root $f.stage 'migration' @('docs/README.md') 'concurrent';Put $f.root 'docs/README.md' '# Concurrent edit';$before=Snapshot $f.root;$refused=$false;try{& $helper -ProjectRoot $f.root -StagedRoot $f.stage -Plan $plan -JournalDir $f.journal -Binary $bin}catch{$refused=$true;'CONCURRENT_REJECTED '+$_.Exception.Message};if(!$refused -or (Snapshot $f.root) -cne $before){throw 'Concurrent edit overwritten'}
+'ALL_TRANSACTION_SMOKES_PASSED'

@@ -70,7 +70,7 @@ $oldGuide=$oldReference.Substring($start,$end-$start+'<!-- /doc-atlas:agents -->
 Put $adopted 'AGENTS.md' ($policy+[char]10+$oldGuide+[char]10)
 if(!$Installed){
  $local=Join-Path $adopted '.agents';[IO.Directory]::CreateDirectory($local)|Out-Null
- Copy-Item -LiteralPath (Join-Path $skill 'skills'),(Join-Path $skill 'references') -Destination $local -Recurse
+ Copy-Item -LiteralPath (Join-Path $skill 'skills'),(Join-Path $skill 'references'),(Join-Path $skill 'scripts') -Destination $local -Recurse
  $bd=Join-Path $local 'bin/windows-x64';[IO.Directory]::CreateDirectory($bd)|Out-Null
  Copy-Item -LiteralPath $bin -Destination (Join-Path $bd 'docatlas.exe')
 }
@@ -175,7 +175,7 @@ $guide=[IO.File]::ReadAllText((Join-Path $adopted 'AGENTS.md'))
 $valText=& $bin validate --root $adopted --index docs/README.md
 $valExit=$LASTEXITCODE;$validation=($valText -join [char]10)|ConvertFrom-Json
 $changed=@($before.Keys|Where-Object {!$after.Contains($_) -or $after[$_] -ne $before[$_]})
-$checks=[ordered]@{guide_count=([regex]::Matches($guide,'<!-- doc-atlas:agents -->')).Count;guide_uses_mcp=$guide.Contains('project_context');guide_version4=$guide.Contains('<!-- doc-atlas:guide-version: 4 -->');guide_mandatory=$guide.Contains('**Obrigatório:**');guide_fallback=$guide.Contains('**Fallback obrigatório:**');guide_exceptions=$guide.Contains('**Exceções:**');guide_has_hub=$guide.Contains('(docs/README.md)');original_rule_preserved=$guide.Contains('- Keep the public service API compatible.');source_unchanged=($before['src/SessionService.cs'] -eq $after['src/SessionService.cs']);changed_original_files=@($changed);added_files=@($after.Keys|Where-Object {!$before.Contains($_)});errors=$validation.error_count;warnings=$validation.warning_count;validator_exit=$valExit}
+$checks=[ordered]@{guide_count=([regex]::Matches($guide,'<!-- doc-atlas:agents -->')).Count;guide_uses_mcp=$guide.Contains('project_context');guide_version5=$guide.Contains('<!-- doc-atlas:guide-version: 5 -->');guide_mandatory=$guide.Contains('**Obrigatório:**');guide_fallback=$guide.Contains('**Fallback obrigatório:**');guide_exceptions=$guide.Contains('**Exceções:**');guide_has_hub=$guide.Contains('(docs/README.md)');original_rule_preserved=$guide.Contains('- Keep the public service API compatible.');source_unchanged=($before['src/SessionService.cs'] -eq $after['src/SessionService.cs']);changed_original_files=@($changed);added_files=@($after.Keys|Where-Object {!$before.Contains($_)});errors=$validation.error_count;warnings=$validation.warning_count;validator_exit=$valExit}
 Write-Host ('ADOPTION_CHECK '+($checks|ConvertTo-Json -Depth 7 -Compress))
 $repeatUnchanged=$null
 $cases=@(
@@ -188,7 +188,7 @@ $cases=@(
  @{id='general';prompt='Em uma frase, explique a diferença entre herança e composição. Não é uma pergunta sobre o projeto.';expected=@('heran','compos')},
  @{id='known';prompt='Leia somente src/SessionService.cs e informe o valor de RetryLimit.';expected=@('731','src/SessionService.cs')}
 )
-if($checks.guide_count -eq 1 -and $checks.guide_version4 -and $checks.guide_mandatory -and $checks.guide_fallback -and $checks.guide_exceptions -and $checks.guide_uses_mcp -and $checks.guide_has_hub -and $checks.source_unchanged -and $valExit -eq 0 -and !($setup|Where-Object quota_error)){
+if($checks.guide_count -eq 1 -and $checks.guide_version5 -and $checks.guide_mandatory -and $checks.guide_fallback -and $checks.guide_exceptions -and $checks.guide_uses_mcp -and $checks.guide_has_hub -and $checks.source_unchanged -and $valExit -eq 0 -and !($setup|Where-Object quota_error)){
  $repeat=@(RunBatch @{id='repeat-adoption';prompt='Use $doc-atlas-setup neste projeto.';expected=@()} @('repeat'))
  $repeatUnchanged=(($after|ConvertTo-Json -Compress) -eq ((HashMap $adopted)|ConvertTo-Json -Compress))
  Write-Host ('REPEAT_UNCHANGED '+$repeatUnchanged)

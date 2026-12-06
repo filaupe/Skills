@@ -6,6 +6,17 @@ O comando `code-symbols` e a ferramenta MCP `code_symbols` analisam arquivos exp
 
 CLI: `docatlas code-symbols --root . --file src/Services/AuthService.cs --brief`. MCP: `code_symbols` recebe `files`, `limit` e `max_chars`. No máximo 32 arquivos, 1 MiB por arquivo e 8 MiB de conteúdo por operação, com limites de nós e resultados. Apenas caminhos relativos autorizados, sem symlinks, reparse points, arquivos ignorados ou acervos.
 
+
+## Descoberta de símbolos e índice incremental
+
+Use o MCP `project_context` com `symbols` ou `docatlas context --symbol NomeDaClasse --brief` para localizar declarações sem conhecer os arquivos. Para desambiguar, use nomes qualificados e `source_scopes` (CLI `--source-scope`), restritos a diretórios relativos do projeto. A saída sinaliza múltiplas declarações; não presume que nomes iguais sejam a mesma entidade.
+
+A descoberta percorre os arquivos suportados do escopo autorizado e usa um filtro lexical por arquivo; somente candidatos com o identificador exato passam pelo Tree-sitter. O índice incremental reutiliza os filtros e mapas sintáticos com SHA-256 idêntico, atualiza arquivos novos ou alterados e remove os excluídos/ignorados. A cada consulta são conferidos os hashes dos arquivos: evita-se repetir análise sintática, não toda a leitura. Até quatro workers processam lotes limitados. Nenhum trecho de código é armazenado no índice.
+
+A CLI `docatlas locate-symbols --symbol NomeDaClasse --limit 5 --repeat 3` retorna JSON com resultados e estatísticas de reindexação, parsing, reuso, bytes e tempo; `--scope src` restringe a busca. `--cache-dir` absoluto fora do projeto permite reaproveitar os mapas também entre processos. O cache contém nomes, caminhos, linhas e hashes, não é criptografado e deve ficar em diretório privado. No padrão, permanece apenas na sessão MCP. Um cache ocupado ou inválido é descartado ou reconstruído sem comprometer a consulta.
+
+Limites defensivos: até 100 mil arquivos de código, 512 MiB lidos por consulta, 2 MiB por arquivo e 4.096 declarações por arquivo, além do orçamento de nós sintáticos. A saída sinaliza incompletude quando limites/erros impedem cobertura; a ausência de resultado não prova inexistência. O índice não resolve tipos, chamadas ou dependências semanticamente.
+
 ## Impacto documental
 
 CLI: `docatlas impact --root . --changed src/Services/AuthService.cs --brief`. Repita `--changed` para outros arquivos. `--git` é uma alternativa explícita na CLI para alterações em relação ao HEAD (inclui staged, unstaged e untracked; renomeações aparecem como remoção/adição). Use a raiz do repositório Git; quando não houver HEAD ou Git disponível, passe os caminhos explicitamente. MCP `impact_docs` recebe `changed`, `scopes`, `depth` (0 a 3), `limit` e `max_chars`; não executa Git.

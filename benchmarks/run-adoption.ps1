@@ -36,7 +36,7 @@ foreach($root in @($new,$legacy)){
   [IO.Directory]::CreateDirectory($root)|Out-Null
   $local=Join-Path $root '.agents'
   [IO.Directory]::CreateDirectory($local)|Out-Null
-  Copy-Item -LiteralPath (Join-Path $skillSource 'skills'),(Join-Path $skillSource 'references') -Destination $local -Recurse
+  Copy-Item -LiteralPath (Join-Path $skillSource 'skills'),(Join-Path $skillSource 'references'),(Join-Path $skillSource 'scripts') -Destination $local -Recurse
   $bd=Join-Path $local 'bin/windows-x64';[IO.Directory]::CreateDirectory($bd)|Out-Null
   Copy-Item -LiteralPath $bin -Destination (Join-Path $bd 'docatlas.exe')
   Put $root 'src/SessionService.cs' ("public static class SessionService { public const int RetryLimit = 731; public static bool IsValid(string identity, bool valid) => !string.IsNullOrEmpty(identity) && valid; }"+[char]10)

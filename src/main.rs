@@ -1,3 +1,4 @@
+mod archive;
 mod benchmark;
 mod brief;
 mod code;
@@ -12,6 +13,7 @@ mod metadata;
 mod retrieve;
 mod scope;
 mod validate;
+mod validation_delta;
 
 use clap::{Args, Parser, Subcommand};
 use scope::Project;
@@ -80,6 +82,9 @@ enum Commands {
         max_issues: usize,
         #[arg(long)]
         allow_legacy: bool,
+        /// Compare with a complete report from the same validation context.
+        #[arg(long)]
+        baseline: Option<PathBuf>,
     },
     /// List Markdown paths without reading their contents.
     Inventory {
@@ -194,6 +199,22 @@ enum Commands {
         #[arg(long, default_value_t = 4000)]
         max_chars: usize,
     },
+    /// Locate declarations using the incremental source index (JSON includes statistics).
+    LocateSymbols {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        #[arg(long, required = true)]
+        symbol: Vec<String>,
+        #[arg(long)]
+        scope: Vec<PathBuf>,
+        #[arg(long, default_value_t = 1)]
+        limit: usize,
+        /// Repeat the same lookup in one process to observe warm-index reuse.
+        #[arg(long, default_value_t = 1)]
+        repeat: usize,
+        #[arg(long)]
+        cache_dir: Option<PathBuf>,
+    },
     /// Batch project evidence in one read-only call (same engine as project_context).
     Context {
         #[arg(long, default_value = ".")]
@@ -208,6 +229,8 @@ enum Commands {
         query: Vec<String>,
         #[arg(long)]
         symbol: Vec<String>,
+        #[arg(long)]
+        source_scope: Vec<String>,
         #[arg(long)]
         file: Vec<String>,
         #[arg(long)]
@@ -297,6 +320,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             doc_chars,
             max_issues,
             allow_legacy,
+            baseline,
         } => {
             let hub = scope::relative(&index)?;
             if !scope::markdown(&hub) {
@@ -313,7 +337,10 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 doc_chars,
                 max_issues,
             };
-            let report = validate::Validator::new(project, hub, limits, allow_legacy).run();
+            let mut report = validate::Validator::new(project, hub, limits, allow_legacy).run();
+            if let Some(path) = baseline {
+                validation_delta::compare(&path, &mut report)?;
+            }
             let code = if report.ok { 0 } else { 1 };
             if brief {
                 brief::validate(&report);
@@ -333,6 +360,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 .project(Path::new("docs"))?
                 .inventory(include_archive_indexes);
             let total = inventory.paths.len();
+            let archived_total = inventory.archived_paths.len();
             let paths: Vec<_> = inventory
                 .paths
                 .iter()
@@ -348,12 +376,15 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 if truncated {
                     println!("[{} of {total} files shown; offset {offset}]", paths.len());
                 }
+                if archived_total > 0 {
+                    println!("[{archived_total} explicitly archived files retained in place]");
+                }
                 for error in inventory.problems.iter().take(10) {
                     println!("! {error}");
                 }
             } else {
                 emit(
-                    &json!({"paths":paths,"total":total,"offset":offset,"truncated":truncated,
+                    &json!({"paths":paths,"total":total,"offset":offset,"truncated":truncated,"archived_in_place":archived_total,
                     "problem_count":inventory.problems.len(),"problems":inventory.problems.iter().take(10).collect::<Vec<_>>()}),
                     pretty,
                 )?;
@@ -612,12 +643,38 @@ fn execute(cli: Cli) -> Result<u8, String> {
             }
             Ok(0)
         }
+        Commands::LocateSymbols {
+            root,
+            symbol,
+            scope,
+            limit,
+            repeat,
+            cache_dir,
+        } => {
+            if !(1..=10).contains(&repeat) || scope.len() > 8 {
+                return Err("repeat must be 1..10; at most 8 source scopes".into());
+            }
+            let mut index =
+                code::SymbolIndex::new(Project::new(&root, &scope, &[])?, cache_dir.as_deref())?;
+            let mut runs = Vec::new();
+            for _ in 0..repeat {
+                runs.push(index.locate(&symbol, limit)?);
+            }
+            let incomplete = runs.iter().any(|r| r.incomplete);
+            if repeat == 1 {
+                emit(&runs[0], pretty)?;
+            } else {
+                emit(&json!({"runs":runs}), pretty)?;
+            }
+            Ok(u8::from(incomplete))
+        }
         Commands::Context {
             root,
             request,
             expand,
             query,
             symbol,
+            source_scope,
             file,
             changed,
             section,
@@ -634,7 +691,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 })
                 .collect();
             let request = json!({
-                "request":request,"expand":expand,"queries":query,"symbols":symbol,"files":file,"changed":changed,
+                "request":request,"expand":expand,"queries":query,"symbols":symbol,"source_scopes":source_scope,"files":file,"changed":changed,
                 "sections":sections,"audit_index":audit_index,"scopes":scope,"max_chars":max_chars
             });
             let text = mcp::run_context(&root, request, cache_dir)?;
