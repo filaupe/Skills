@@ -33,7 +33,17 @@ codex plugin marketplace upgrade filaupe-skills
 codex plugin add doc-atlas@filaupe-skills
 ```
 
-A branch marketplace é o canal de distribuição dos pacotes verificados. Se a origem antiga do marketplace aponta para main, registre a origem com `--ref marketplace` antes de atualizar. Consulte as notas da [pré-release](https://github.com/filaupe/Skills/releases) para saber quais plataformas foram efetivamente publicadas. A branch main contém o código-fonte e pode conter binários de uma versão anterior; compile antes de instalar uma candidata local. Os instaladores recusam binários com versão diferente do manifesto. Em um checkout local, use `codex plugin marketplace add .` no lugar do primeiro comando. O projeto suporta builds para Windows, Linux e macOS (x64/ARM64). Nas plataformas empacotadas, o CLI não exige Rust, Python, Node ou modelos de IA locais em tempo de uso.
+A branch marketplace é o canal de distribuição dos pacotes verificados. Se a origem antiga do marketplace aponta para main, migre uma vez o registro, pois o Codex recusa adicionar a mesma origem com outro ref. Consulte as notas da [pré-release](https://github.com/filaupe/Skills/releases) para saber quais plataformas foram efetivamente publicadas. A branch main contém o código-fonte e pode conter binários de uma versão anterior; compile antes de instalar uma candidata local. Os instaladores recusam binários com versão diferente do manifesto. Em um checkout local, use `codex plugin marketplace add .` no lugar do primeiro comando. O projeto suporta builds para Windows, Linux e macOS (x64/ARM64). Nas plataformas empacotadas, o CLI não exige Rust, Python, Node ou modelos de IA locais em tempo de uso.
+
+Migração da origem antiga (somente para quem já adicionou filaupe-skills sem a ref marketplace):
+
+```powershell
+codex plugin marketplace remove filaupe-skills
+codex plugin marketplace add filaupe/Skills --ref marketplace
+codex plugin add doc-atlas@filaupe-skills
+```
+
+A remoção acima afeta apenas o marketplace filaupe-skills; não remova outros marketplaces. O CLI gerenciado, o banco de métricas e o registro MCP por caminho estável são independentes.
 
 ### Instalação do CLI no PATH e registro do MCP
 
