@@ -159,6 +159,8 @@ pub struct Evidence {
     pub metadata_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relation_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_note: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -278,6 +280,7 @@ fn evidence(
         index_hint: candidate.route,
         metadata_hint: candidate.metadata_hint.clone(),
         relation_hint: None,
+        match_note: None,
     })
 }
 

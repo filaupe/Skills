@@ -58,7 +58,7 @@ A invocação explícita sem tarefa mais restrita inicia o setup: identifica o h
 | Auditoria | Audite links e documentos órfãos sem editar. |
 | Manutenção | Atualize somente a documentação afetada por esta mudança. |
 
-Nas sessões posteriores, o guia orienta recuperação e manutenção; não é necessário nomear a skill em toda tarefa. O MCP pode ser escolhido quando apropriado, mas não é obrigatório para leituras simples. Veja [adoção](plugins/doc-atlas/skills/doc-atlas/references/adocao.md) e [estrutura](plugins/doc-atlas/skills/doc-atlas/references/estrutura.md).
+Na próxima versão em desenvolvimento, o guia de adoção instala um protocolo obrigatório de primeira recuperação pela DocAtlas em tarefas pertinentes, com fallback MCP → CLI → índice e exceções para leituras simples ou contexto suficiente. Não é necessário invocar a skill novamente nas sessões posteriores. O schema documental permanece 2; migre o guia em projetos existentes por uma nova adoção. Veja [adoção](plugins/doc-atlas/skills/doc-atlas/references/adocao.md) e [estrutura](plugins/doc-atlas/skills/doc-atlas/references/estrutura.md).
 
 ## Núcleo nativo 0.6.0
 

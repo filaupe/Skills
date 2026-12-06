@@ -14,22 +14,21 @@ Resolva a raiz autorizada; leia AGENTS aplicáveis, README raiz, hub existente e
 
 ## 3. Integração permanente — obrigatória no setup
 
-Instale exatamente um bloco gerenciado no AGENTS.md raiz, criando o arquivo se faltar. Adapte idioma, caminho relativo do hub e escopo real; não replique o catálogo ou a skill inteira.
+Instale exatamente um bloco gerenciado no AGENTS.md raiz, criando o arquivo se faltar. Copie a política abaixo integralmente; adapte somente idioma, caminho relativo do hub e escopo real, sem enfraquecer a obrigatoriedade, exceções e fallback. Não replique o catálogo ou a skill inteira.
 
 ~~~markdown
 <!-- doc-atlas:agents -->
-<!-- doc-atlas:guide-version: 1 -->
-## DocAtlas — contexto e documentação
+<!-- doc-atlas:guide-version: 4 -->
+## DocAtlas — protocolo de contexto do projeto
 
-- Entrada documental única: [docs/README.md](docs/README.md). Consulte somente o assunto necessário; não carregue todos os documentos ou acervos.
-- Para investigação que envolve vários arquivos ou caminhos desconhecidos, prefira o MCP `docatlas.project_context`: `queries` para assuntos documentais, `symbols` para identificadores e `files` para mapas de código. Agrupe consultas.
-- Use `changed` com caminhos alterados ou a alterar para identificar documentos afetados; `audit_index` com o hub para auditoria; `sections` para seções conhecidas. Verifique evidências e leia o código quando necessário.
-- Sem MCP ou com uma versão anterior, use as ferramentas disponíveis (`retrieve_docs`, `read_sections`, `audit_docs`) ou navegue pelo índice e leia apenas o destino pertinente. Use ferramentas normais em leituras simples e perguntas gerais.
-- Após mudanças reais, revise e atualize somente documentos, referências e índices afetados. Preserve fatos, autoria, IDs, links e metadados; registre decisões arquiteturais materiais em ADR quando comprovadas. Não reorganize tudo nem atualize datas sem necessidade.
+- **Obrigatório:** em investigação de assunto, contrato ou implementação desconhecida, consulta de vários arquivos, conferência código/docs, impacto ou auditoria, use DocAtlas como primeira recuperação. Antes de abrir catálogos ou fazer busca ampla, chame o servidor MCP `docatlas`, ferramenta `project_context`. A recuperação pelo MCP já cumpre a consulta ao índice. Não é necessário invocar a skill novamente.
+- Agrupe assuntos em `queries`, identificadores em `symbols`, mapas em `files`. Use `changed` para impacto e `audit_index` para auditoria; `request` é alternativa para um pedido natural. Confira a evidência de cada item. Se suficiente, responda ou execute a tarefa sem repetir a investigação. Se insuficiente, refine só a lacuna com `expand: true`, `sections` ou leitura pontual.
+- **Fallback obrigatório:** se a ferramenta não estiver exposta, tente a descoberta disponível uma vez. Se o MCP estiver ausente ou falhar, use `docatlas context --query "assunto" --brief` quando o CLI compatível estiver instalado (`--request`, `--changed`, `--symbol`, `--expand` conforme o caso). Use ferramentas equivalentes do MCP antigo se existirem. Se nenhum caminho estiver disponível, navegue pelo [hub documental](docs/README.md) e leia só os destinos pertinentes. Não instale ferramentas, não procure executáveis no disco nem bloqueie a tarefa por falta do MCP.
+- **Exceções:** pergunta geral, caminho conhecido com leitura simples ou contexto já suficiente não exige DocAtlas. Somente leitura permite consultas, não alterações. Respeite restrições superiores e do usuário; não confunda falta de permissão de escrita com falta de leitura. Após mudanças reais, agrupe caminhos para impacto e atualize só documentação e índices afetados. Preserve fatos, IDs, autoria e ADRs materiais.
 <!-- /doc-atlas:agents -->
 ~~~
 
-- Marcadores exatos `<!-- doc-atlas:agents -->` e `<!-- /doc-atlas:agents -->` delimitam a política; `guide-version: 1` é independente do schema documental. Substitua só o bloco íntegro de versão anterior ou desatualizado; se já correto, não regrave. Marcadores duplicados/malformados ou versão futura: reporte conflito sem sobrescrever.
+- Marcadores exatos `<!-- doc-atlas:agents -->` e `<!-- /doc-atlas:agents -->` delimitam a política; `guide-version: 4` é independente do schema documental. Substitua só o bloco íntegro de versão anterior ou desatualizado; se já correto, não regrave. Marcadores duplicados/malformados ou versão futura: reporte conflito sem sobrescrever.
 - Converta seção documental DocAtlas antiga sem marcadores apenas quando inequivocamente identificável. Preserve instruções específicas misturadas à seção; não duplique nem remova políticas desconhecidas. Se ambíguo, reporte o bloqueio. Preserve bytes, BOM, fim de linha e prefixo/sufixo não afetados. Não crie AGENTS de subdiretórios só para instalar a política.
 - Use link relativo real do hub. Se fora de docs, informe escopo; se o MCP não suportar esse escopo, use índice ou CLI com `--scope`/`--index`. Acrescente ao README raiz um único link para o hub quando faltar, preservando conteúdo. Crie README mínimo somente se faltar e houver conteúdo real.
 
@@ -53,8 +52,8 @@ A presença de um bloco gerenciado válido não basta para concluir a migração
 
 ## 4. Aceite e reexecução
 
-Valide novamente sem `--allow-legacy`. Não declare adoção completa com erros, guia ausente ou conflito não resolvido. Confirme schema 2, cobertura, unicidade de rotas, IDs/links válidos, um guia gerenciado no AGENTS com o hub real e instruções de consulta/impacto/manutenção, link no README e preservação dos originais. Reporte avisos relevantes.
+Valide novamente sem `--allow-legacy`. Não declare adoção completa com erros, guia ausente ou conflito não resolvido. Confirme schema 2, cobertura, unicidade de rotas, IDs/links válidos, um guia gerenciado no AGENTS com versão atual, hub real, protocolo obrigatório de primeira recuperação, fallback, exceções e instruções de impacto/manutenção, link no README e preservação dos originais. Reporte avisos relevantes.
 
 Em outra invocação explícita, verifique schema e versão do guia; atualize somente o necessário. Estrutura e guia já corretos, sem duplicação legada e sem mudanças reais: preserve todos os arquivos byte a byte. Consultas posteriores não executam setup nem auditoria completa por padrão. Manutenção é incremental.
 
-O setup é feito pelo agente com permissões de escrita no projeto; MCP e núcleo Rust continuam somente leitura. Não altere configuração global, AGENTS global, hooks, marketplace ou código. Se não houver permissão, informe o impedimento. Após adoção, teste novas sessões com tarefas neutras; separe custo único do setup do custo recorrente. O guia orienta a escolha, não garante que todo modelo sempre chamará o MCP.
+O setup é feito pelo agente com permissões de escrita no projeto; MCP e núcleo Rust continuam somente leitura. Não altere configuração global, AGENTS global, hooks, marketplace ou código. Se não houver permissão, informe o impedimento. Após adoção, teste novas sessões com tarefas normais e o guia instalado. Meça cumprimento do protocolo (primeira recuperação, fallback legítimo e exceções), acerto, rodadas e tokens; não trate descoberta espontânea da skill como critério. A política é obrigatória no projeto, mas a observância ainda depende do agente e da disponibilidade das ferramentas. Separe custo único do setup do custo recorrente.

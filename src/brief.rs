@@ -54,6 +54,9 @@ pub fn find(result: &find::FindResult) {
             if let Some(hint) = &hit.metadata_hint {
                 println!("[declared metadata match: {}]", safe(hint));
             }
+            if let Some(note) = &hit.match_note {
+                println!("[{}]", safe(note));
+            }
             if let Some(relation) = &hit.relation_hint {
                 println!("[related evidence: {}]", safe(relation));
             }

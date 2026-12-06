@@ -11,13 +11,13 @@ omit_tools_from = ["deferred", "code_mode"]
 startup_readiness = "connection"
 ```
 
-Acrescente esses campos à tabela existente, sem substituir `command`, `args` ou outras opções. Não duplique a tabela. A exposição direta reduz uma etapa de descoberta, mas não garante seleção automática; não altere a configuração de outros MCPs. Para usar também ferramentas especializadas, acrescente seus nomes a `enabled_tools` ou remova a lista. Confira a compatibilidade na versão do Codex utilizada.
+Acrescente esses campos à tabela existente, sem substituir `command`, `args` ou outras opções. Não duplique a tabela. A exposição direta reduz uma etapa de descoberta e facilita cumprir o protocolo instalado no AGENTS.md; não altere a configuração de outros MCPs. Para usar também ferramentas especializadas, acrescente seus nomes a `enabled_tools` ou remova a lista. Confira a compatibilidade na versão do Codex utilizada.
 
 ## Integração por projeto
 
-A adoção explícita da skill cria/organiza ou migra a documentação e instala/atualiza o guia persistente no AGENTS.md, conforme [adoção](adocao.md). Essa etapa é obrigatória durante setup/migração, não um ajuste opcional posterior. Limite a escrita ao projeto solicitado; consulta, auditoria e descoberta automática não escrevem instruções. O guia orienta uso contextual sem forçar MCP em tarefas triviais.
+A adoção explícita da skill cria/organiza ou migra a documentação e instala/atualiza o guia persistente no AGENTS.md, conforme [adoção](adocao.md). Essa etapa é obrigatória durante setup/migração, não um ajuste opcional posterior. Limite a escrita ao projeto solicitado; consulta, auditoria e descoberta automática não escrevem instruções. O guia exige primeira recuperação pela DocAtlas nas tarefas pertinentes, com fallback limitado MCP → CLI → índice e exceções para leituras triviais ou contexto suficiente. A invocação inicial instala a política; sessões seguintes não dependem de descobrir a skill.
 
-Para avaliar uso normal, execute primeiro a adoção; depois abra novas sessões com perguntas sem menção a DocAtlas. Separe custo único de setup de eficiência recorrente.
+Para avaliar uso normal, execute primeiro a adoção e teste o cumprimento do guia em novas sessões. Classifique primeira recuperação DocAtlas, fallback legítimo, descumprimento e uso indevido nas exceções. Compare tarefas de mesma dificuldade e mesmos fatos, com organização equivalente e sem o protocolo no controle. Não contabilize uma resposta incorreta como economia. Separe custo único de setup de eficiência recorrente.
 
 ## Entradas compactas
 
@@ -25,6 +25,6 @@ Para avaliar uso normal, execute primeiro a adoção; depois abra novas sessões
 - `changed`: caminhos de arquivos alterados ou a alterar; retorna vínculos explícitos e dependências documentais.
 - `audit_index`: caminho do índice a auditar, por exemplo `docs/README.md`.
 - `sections`: seções conhecidas (file, heading/anchor ou start_line).
-- `scopes`: escopos documentais opcionais; `max_chars`: orçamento global (padrão 4000, ajustado ao intervalo 256–12000).
+- `scopes`: escopos documentais opcionais; `max_chars`: orçamento global (padrão adaptativo 1200–4000, ajustado ao intervalo 256–12000).
 
-As operações usam limites internos seguros. Não há hooks nem registro global automático. Resultados podem ser incompletos; use ferramentas normais se uma leitura direta for mais simples.
+As operações usam limites internos seguros. O parâmetro `request` aceita uma pergunta natural no lugar de entradas estruturadas; `expand: true` amplia somente quando necessário. O CLI oferece `--request` e `--expand`. Não há hooks nem registro global automático. Resultados podem ser incompletos; use ferramentas normais se uma leitura direta for mais simples.

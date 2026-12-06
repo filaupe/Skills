@@ -11,7 +11,16 @@ Use somente o executável empacotado com a skill. Nenhum download ou runtime ext
 
 Use o caminho absoluto real com `&` no PowerShell ou entre aspas no Unix. `--root` é o projeto, não o diretório da skill. WSL usa o binário Linux. Se indisponível ou bloqueado, use ferramentas nativas autorizadas; não instale nem contorne controles. SHA256SUMS permite verificar integridade da distribuição.
 
+## Acesso direto ao executável (opcional)
+
+Execute `scripts/install-cli.ps1` da instalação do plugin; `-AddToPath` inclui a pasta estável do usuário no PATH, somente quando solicitado. Sem esse parâmetro, use o caminho absoluto impresso. No Linux/macOS, execute `sh scripts/install-cli.sh` da instalação; destino padrão `~/.local/bin`, sem editar configurações do shell. Os scripts validam SHA-256 e recusam substituir executáveis não gerenciados. Reexecute após cada atualização. A adoção não instala o CLI nem altera o PATH.
+
 ## CLI
+
+`context --request "quais documentos são afetados se src/Service.cs for renomeado?" --brief` infere operações somente leitura de caminhos/identificadores explícitos. Prefira campos estruturados quando conhecidos. `--expand` amplia candidatos apenas se a recuperação compacta não bastar.
+
+O comando compacto `docatlas context --root . --query "assunto" --query "outro" --symbol NomeDaClasse --brief` reúne operações de `project_context` sem sessão MCP. Use o executável compatível realmente disponível. `--file` solicita mapa sintático; `--changed`, impacto; `--audit-index`, auditoria; `--section`, arquivo ou arquivo#âncora. Argumentos de lista são repetíveis. `--max-chars` limita a resposta total (padrão adaptativo 1200–4000); `--scope` restringe aos diretórios documentais aceitos pelo MCP; `--cache-dir` é opção explícita do host para persistência externa. Confira avisos e truncamentos: código de saída zero não comprova evidência suficiente. Não abra catálogos nem repita buscas quando a resposta bastar.
+
 
 `find --root . --query "assunto" --query "outro assunto" --brief` retorna trechos candidatos com caminhos e linhas, uma consulta independente por argumento. Ranking lexical usa palavras, frases, caminhos, cabeçalhos e rotas de índices; não é busca semântica nem resposta gerada. Usa uma varredura limitada de Markdown e segue apenas rotas locais dentro do inventário. `--limit` controla candidatos por consulta; `--max-chars` limita cada trecho; `--max-files` limita a varredura (padrão 2000; orçamento de leitura de 32 MiB). Refine escopo ou consulte uma seção se necessário.
 

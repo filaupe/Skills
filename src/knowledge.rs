@@ -1,7 +1,7 @@
 //! In-memory BM25 search and explicit document knowledge graph.
 //! The caller owns the workspace. Every refresh rechecks the inventory and
 //! hashes file contents, so deleted, ignored and changed files cannot be reused.
-use crate::{find, markdown, metadata, scope};
+use crate::{find, lexicon, markdown, metadata, scope};
 use serde::{Deserialize, Serialize};
 #[path = "knowledge_persist.rs"]
 mod persistent;
@@ -639,41 +639,41 @@ impl Engine {
         Ok(stats)
     }
 
-    fn terms(query: &str) -> Vec<String> {
-        let normalized = find::normalize(query);
-        let mut words: BTreeSet<String> = normalized
-            .split_whitespace()
-            .filter(|s| !find::STOP.contains(s))
-            .map(str::to_owned)
-            .collect();
-        if words.is_empty() {
-            words = normalized.split_whitespace().map(str::to_owned).collect();
-        }
-        words.into_iter().take(32).collect()
+    fn terms(query: &str) -> Vec<lexicon::Concept> {
+        lexicon::concepts(query)
     }
 
-    fn query(&self, terms: &[String], minimum: usize) -> BooleanQuery {
+    fn query(&self, terms: &[lexicon::Concept], minimum: usize) -> BooleanQuery {
         let f = &self.fields;
         let clauses = terms
             .iter()
-            .map(|word| {
+            .map(|concept| {
                 let fields = [
                     (f.body, 1.0),
                     (f.title, 1.35),
                     (f.hints, 2.5),
                     (f.dependencies, 0.65),
                 ];
-                let any = fields
-                    .into_iter()
-                    .map(|(field, weight)| {
-                        let tq = TermQuery::new(
-                            Term::from_field_text(field, word),
-                            IndexRecordOption::WithFreqs,
-                        );
-                        (
-                            Occur::Should,
-                            Box::new(BoostQuery::new(Box::new(tq), weight)) as Box<dyn Query>,
-                        )
+                let any = concept
+                    .alternatives
+                    .iter()
+                    .flat_map(|word| {
+                        let boost = if concept.originals.contains(word) {
+                            1.0
+                        } else {
+                            0.8
+                        };
+                        fields.into_iter().map(move |(field, weight)| {
+                            let tq = TermQuery::new(
+                                Term::from_field_text(field, word),
+                                IndexRecordOption::WithFreqs,
+                            );
+                            (
+                                Occur::Should,
+                                Box::new(BoostQuery::new(Box::new(tq), weight * boost))
+                                    as Box<dyn Query>,
+                            )
+                        })
                     })
                     .collect();
                 (
@@ -685,7 +685,12 @@ impl Engine {
         BooleanQuery::with_minimum_required_clauses(clauses, minimum)
     }
 
-    fn relevant_chunk(entry: &Entry, anchor: &str, query: &str, terms: &[String]) -> Option<usize> {
+    fn relevant_chunk(
+        entry: &Entry,
+        anchor: &str,
+        query: &str,
+        terms: &[lexicon::Concept],
+    ) -> Option<usize> {
         let phrase = find::normalize(query);
         entry
             .chunks
@@ -695,10 +700,7 @@ impl Engine {
             .max_by(|(ai, a), (bi, b)| {
                 let score = |c: &Chunk| {
                     let tokens: BTreeSet<_> = c.normalized.split_whitespace().collect();
-                    let count = terms
-                        .iter()
-                        .filter(|t| tokens.contains(String::as_str(t)))
-                        .count();
+                    let count = terms.iter().filter(|t| t.matches(&tokens)).count();
                     (
                         usize::from(!phrase.is_empty() && c.normalized.contains(&phrase)),
                         count,
@@ -709,7 +711,7 @@ impl Engine {
             .map(|(i, _)| i)
     }
 
-    fn metadata_match(entry: &Entry, query: &str, terms: &[String]) -> Option<String> {
+    fn metadata_match(entry: &Entry, query: &str, terms: &[lexicon::Concept]) -> Option<String> {
         let phrase = find::normalize(query);
         entry
             .hints
@@ -718,7 +720,7 @@ impl Engine {
                 let normalized = find::normalize(value);
                 let exact = !phrase.is_empty() && normalized == phrase;
                 let words: BTreeSet<_> = normalized.split_whitespace().collect();
-                let all = !terms.is_empty() && terms.iter().all(|t| words.contains(t.as_str()));
+                let all = !terms.is_empty() && terms.iter().all(|t| t.matches(&words));
                 if exact || all {
                     let (value, clipped) = scope::clip(value, 240);
                     Some((
@@ -736,6 +738,63 @@ impl Engine {
             .map(|(_, hint)| hint)
     }
 
+    /// Choose a contiguous window around the strongest query evidence when
+    /// a section cannot fit in the response budget. Never splice lines or
+    /// invent a line range. For metadata-only matches keep the first excerpt.
+    fn excerpt_start(
+        chunk: &Chunk,
+        max_chars: usize,
+        query: &str,
+        terms: &[lexicon::Concept],
+    ) -> usize {
+        if chunk.text.chars().count() <= max_chars || terms.is_empty() {
+            return 0;
+        }
+        let lines: Vec<_> = chunk.text.split('\n').collect();
+        let phrase = find::normalize(query);
+        let mut best = (0usize, false, 0usize);
+        let mut start = 0usize;
+        for i in 0..lines.len() {
+            if lines[i].trim().is_empty() {
+                continue;
+            }
+            let mut used = 0usize;
+            let mut covered = BTreeSet::new();
+            let mut exact = false;
+            let mut count = 0usize;
+            for (j, line) in lines.iter().enumerate().skip(i) {
+                let sep = usize::from(j > i);
+                let remain = max_chars.saturating_sub(used + sep);
+                if remain == 0 {
+                    break;
+                }
+                let (part, cut) = scope::clip(line, remain);
+                if cut && j > i {
+                    break;
+                }
+                let normalized = find::normalize(part);
+                let words: BTreeSet<_> = normalized.split_whitespace().collect();
+                for (term_index, term) in terms.iter().enumerate() {
+                    if term.matches(&words) {
+                        covered.insert(term_index);
+                    }
+                }
+                exact |= !phrase.is_empty() && normalized.contains(&phrase);
+                used += sep + part.chars().count();
+                count += 1;
+                if cut {
+                    break;
+                }
+            }
+            let score = (covered.len(), exact, count);
+            if !covered.is_empty() && score > best {
+                best = score;
+                start = i;
+            }
+        }
+        start
+    }
+
     fn evidence(
         &self,
         path: &Path,
@@ -744,13 +803,16 @@ impl Engine {
         metadata_hint: Option<String>,
         index_hint: bool,
         relation_hint: Option<String>,
+        query: &str,
+        terms: &[lexicon::Concept],
     ) -> Option<find::Evidence> {
         let chunk = self.entries.get(path)?.chunks.get(slot)?;
+        let offset = Self::excerpt_start(chunk, max_chars, query, terms);
         let mut result = String::new();
-        let mut end = chunk.first.saturating_sub(1);
+        let mut end = (chunk.first + offset).saturating_sub(1);
         let mut used = 0;
-        let mut truncated = chunk.clipped;
-        for (i, line) in chunk.text.split('\n').enumerate() {
+        let mut truncated = chunk.clipped || offset > 0;
+        for (i, line) in chunk.text.split('\n').skip(offset).enumerate() {
             let sep = usize::from(i > 0);
             let remain = max_chars.saturating_sub(used + sep);
             if remain == 0 {
@@ -767,7 +829,7 @@ impl Engine {
             }
             result.push_str(part);
             used += sep + part.chars().count();
-            end = chunk.first + i;
+            end = chunk.first + offset + i;
             if cut {
                 truncated = true;
                 break;
@@ -775,13 +837,14 @@ impl Engine {
         }
         Some(find::Evidence {
             path: scope::display(path),
-            start_line: chunk.first,
+            start_line: chunk.first + offset,
             end_line: end,
             text: result,
             truncated: truncated || end < chunk.last,
             index_hint,
             metadata_hint,
             relation_hint,
+            match_note: None,
         })
     }
 
@@ -789,7 +852,7 @@ impl Engine {
         &self,
         seeds: &[find::Evidence],
         query: &str,
-        terms: &[String],
+        terms: &[lexicon::Concept],
         related: usize,
         max_chars: usize,
     ) -> Vec<find::Evidence> {
@@ -828,7 +891,9 @@ impl Engine {
                     edge.kind.name(),
                     edge.to.label()
                 );
-                if let Some(hit) = self.evidence(path, slot, max_chars, None, false, Some(hint)) {
+                if let Some(hit) =
+                    self.evidence(path, slot, max_chars, None, false, Some(hint), query, terms)
+                {
                     seen.insert(target.path.clone());
                     result.push(hit);
                     if result.len() >= related {
@@ -853,12 +918,9 @@ impl Engine {
         for query in queries {
             let terms = Self::terms(query);
             let mut best: BTreeMap<PathBuf, (f32, usize, bool, Option<String>)> = BTreeMap::new();
+            let mut partial = false;
             if !terms.is_empty() {
-                let minimum = if terms.len() <= 2 {
-                    terms.len()
-                } else {
-                    (terms.len() * 2).div_ceil(3)
-                };
+                let minimum = terms.len();
                 let top_limit = (limit * 32).clamp(64, 320);
                 let mut top = searcher
                     .search(
@@ -866,11 +928,16 @@ impl Engine {
                         &TopDocs::with_limit(top_limit),
                     )
                     .map_err(error)?;
-                // Prefer multi-term coverage. Partial queries remain candidates,
-                // not asserted answers, when the full query cannot be matched.
-                if top.is_empty() && minimum > 1 {
+                // Strict concept coverage first. Never reduce two concepts
+                // to one; relaxed matches remain explicitly marked candidates.
+                let relaxed = (minimum * 2).div_ceil(3).max(2);
+                if top.is_empty() && relaxed < minimum {
+                    partial = true;
                     top = searcher
-                        .search(&self.query(&terms, 1), &TopDocs::with_limit(top_limit))
+                        .search(
+                            &self.query(&terms, relaxed),
+                            &TopDocs::with_limit(top_limit),
+                        )
                         .map_err(error)?;
                 }
                 let phrase = find::normalize(query);
@@ -914,7 +981,16 @@ impl Engine {
                         continue;
                     };
                     let hint = Self::metadata_match(target, query, &terms);
-                    let mut rank = score;
+                    let text = format!(
+                        "{} {} {}",
+                        chunk.normalized,
+                        find::normalize(&chunk.title),
+                        find::normalize(&scope::display(&path))
+                    );
+                    let tokens: BTreeSet<_> = text.split_whitespace().collect();
+                    let mut rank = score
+                        + 3.0 * terms.iter().filter(|t| t.matches(&tokens)).count() as f32
+                        + 0.25 * terms.iter().filter(|t| t.literal(&tokens)).count() as f32;
                     if !phrase.is_empty() && chunk.normalized.contains(&phrase) {
                         rank += 5.0;
                     }
@@ -939,7 +1015,21 @@ impl Engine {
                 .into_iter()
                 .take(limit)
                 .filter_map(|(path, (_, slot, route, hint))| {
-                    self.evidence(&path, slot, max_chars, hint, route, None)
+                    let mut hit =
+                        self.evidence(&path, slot, max_chars, hint, route, None, query, &terms)?;
+                    let text = find::normalize(&hit.text);
+                    let tokens: BTreeSet<_> = text.split_whitespace().collect();
+                    if partial {
+                        hit.match_note =
+                            Some("partial lexical concept match; verify before answering".into());
+                    } else if terms
+                        .iter()
+                        .any(|t| t.matches(&tokens) && !t.literal(&tokens))
+                    {
+                        hit.match_note =
+                            Some("technical vocabulary match (PT/EN); verify meaning".into());
+                    }
+                    Some(hit)
                 })
                 .collect();
             let extra = self.expand(&hits, query, &terms, related, max_chars);

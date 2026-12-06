@@ -856,3 +856,200 @@ fn impact_uses_declared_links_mentions_and_document_dependencies() {
         .any(|f| f["path"] == "docs/contract.md"));
     assert_eq!(report["incomplete"], true);
 }
+
+#[test]
+fn context_cli_batches_and_limits_evidence() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("project");
+    put(&root, "docs/a.md", "# Alpha\n\nAlpha limit ALPHA-731.\n");
+    put(&root, "docs/b.md", "# Beta\n\nBeta limit BETA-852.\n");
+    put(&root, "docs/c.md", "# Gamma\n\nGamma limit GAMMA-963.\n");
+    put(
+        &root,
+        "src/policy.py",
+        "def check_policy(flag):\n    return flag\n",
+    );
+    let args = [
+        "--query",
+        "alpha limit",
+        "--query",
+        "beta limit",
+        "--query",
+        "gamma limit",
+        "--symbol",
+        "check_policy",
+        "--max-chars",
+        "1800",
+    ];
+    let result = run(&root, "context", &args);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report = data(&result);
+    let output = report["text"].as_str().unwrap();
+    for marker in [
+        "ALPHA-731",
+        "BETA-852",
+        "GAMMA-963",
+        "src/policy.py",
+        "check_policy",
+    ] {
+        assert!(output.contains(marker), "{marker}: {output}");
+    }
+    assert!(output.chars().count() <= 1800);
+    let bad = run(&root, "context", &["--symbol", "../outside.py"]);
+    assert!(!bad.status.success());
+}
+
+#[test]
+fn compact_context_finds_evidence_after_boilerplate_and_keeps_later_queries() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("project");
+    let mut long = String::from("# Service\n\n## Contract\n\n");
+    for _ in 0..18 {
+        long.push_str("Generic operational background. Unrelated historic note.\n");
+    }
+    long.push_str("\nEmergency revocation marker: REVOKE-817.\n");
+    put(&root, "docs/revocation.md", long);
+    put(
+        &root,
+        "docs/retry.md",
+        "# Retry\n\nRetry count: RETRY-213.\n",
+    );
+    put(
+        &root,
+        "docs/ttl.md",
+        "# TTL\n\nSession expiration: TTL-953.\n",
+    );
+    let r = run(
+        &root,
+        "context",
+        &[
+            "--query",
+            "emergency revocation",
+            "--query",
+            "retry count",
+            "--query",
+            "session expiration",
+            "--max-chars",
+            "1000",
+        ],
+    );
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let j = data(&r);
+    let body = j["text"].as_str().unwrap();
+    for expected in ["REVOKE-817", "RETRY-213", "TTL-953"] {
+        assert!(body.contains(expected), "{expected}: {body}");
+    }
+    assert!(body.chars().count() <= 1000);
+    assert!(body.contains("docs/revocation.md:"));
+}
+
+#[test]
+fn context_bilingual_routing_and_expansion() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("project");
+    put(
+        &root,
+        "docs/inventory/storage.md",
+        "# Inventory storage\n\nStorage contract: STORE-781.\n",
+    );
+    put(
+        &root,
+        "docs/inventory/audit.md",
+        "# Inventory audit\n\nCurrent inventory audit: AUDIT-421.\n",
+    );
+    put(
+        &root,
+        "docs/shipping/migration.md",
+        "# Shipping migration\n\nMigration contract: SHIP-829.\n",
+    );
+    put(
+        &root,
+        "docs/shipping/audit.md",
+        "# Shipping audit\n\nShipping audit: OTHER-111.\n",
+    );
+    put(
+        &root,
+        "docs/auth.md",
+        "---\nid: auth-contract\ncode_refs: [src/Auth.cs]\n---\n# Auth\n\nAuth contract.\n",
+    );
+    put(
+        &root,
+        "docs/guide.md",
+        "---\ndepends_on: [auth-contract]\n---\n# Guide\n\nAuth guide.\n",
+    );
+    put(
+        &root,
+        "src/Auth.cs",
+        "public class AuthService { public bool Validate() { return true; } }",
+    );
+    let r = run(
+        &root,
+        "context",
+        &[
+            "--query",
+            "identificador do contrato de armazenamento de estoque",
+            "--query",
+            "identificador da politica de migracao de shipping",
+        ],
+    );
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let body = data(&r)["text"].as_str().unwrap().to_owned();
+    for marker in ["STORE-781", "SHIP-829"] {
+        assert!(body.contains(marker), "{marker}: {body}");
+    }
+    assert!(!body.contains("OTHER-111"));
+    let r = run(
+        &root,
+        "context",
+        &[
+            "--request",
+            "Quais documentos sao afetados se eu renomear src/Auth.cs?",
+        ],
+    );
+    let body = data(&r)["text"].as_str().unwrap().to_owned();
+    assert!(
+        body.contains("DOCUMENTATION IMPACT")
+            && body.contains("docs/guide.md")
+            && body.contains("depends_on"),
+        "{body}"
+    );
+    let r = run(
+        &root,
+        "context",
+        &["--query", "documents referencing src/Auth.cs explicitly"],
+    );
+    let body = data(&r)["text"].as_str().unwrap().to_owned();
+    assert!(body.contains("docs/guide.md"), "{body}");
+    let r = run(
+        &root,
+        "context",
+        &["--request", "Onde esta definida a classe AuthService?"],
+    );
+    let body = data(&r)["text"].as_str().unwrap().to_owned();
+    assert!(
+        body.contains("SOURCE SYMBOLS") && body.contains("src/Auth.cs"),
+        "{body}"
+    );
+    let r = run(
+        &root,
+        "context",
+        &[
+            "--request",
+            "Quais documentos sao afetados por ../outside.cs?",
+        ],
+    );
+    assert!(!r.status.success());
+    let r = run(&root, "context", &["--query", "shipping", "--expand"]);
+    let body = data(&r)["text"].as_str().unwrap().to_owned();
+    assert!(
+        body.contains("docs/shipping/audit.md") && body.contains("docs/shipping/migration.md"),
+        "{body}"
+    );
+    let r = run(&root, "context", &["--query", "inventory impossibleterm"]);
+    let body = data(&r)["text"].as_str().unwrap().to_owned();
+    assert!(body.contains("No matching evidence"), "{body}");
+}

@@ -1,0 +1,235 @@
+{
+    "note":  "12 synthetic PT/EN queries on identical 120-document fixture. Some cases reflect previously observed failures; not held-out or representative. Published 0.6.0 vs local candidate, cold CLI startup included.",
+    "summary":  [
+                    {
+                        "mode":  "published",
+                        "n":  12,
+                        "correct":  4,
+                        "mean_ms":  40.68
+                    },
+                    {
+                        "mode":  "candidate",
+                        "n":  12,
+                        "correct":  11,
+                        "mean_ms":  36.71
+                    }
+                ],
+    "measurements":  [
+                         {
+                             "mode":  "published",
+                             "query":  "identificador do contrato de armazenamento de estoque",
+                             "correct":  false,
+                             "path":  null,
+                             "expected_path":  "docs/inventory/storage.md",
+                             "ms":  78.11,
+                             "output_chars":  0
+                         },
+                         {
+                             "mode":  "candidate",
+                             "query":  "identificador do contrato de armazenamento de estoque",
+                             "correct":  true,
+                             "path":  "docs/inventory/storage.md",
+                             "expected_path":  "docs/inventory/storage.md",
+                             "ms":  37.6,
+                             "output_chars":  136
+                         },
+                         {
+                             "mode":  "published",
+                             "query":  "identificador da política de migração de shipping",
+                             "correct":  false,
+                             "path":  "docs/shipping/audit.md",
+                             "expected_path":  "docs/shipping/migration.md",
+                             "ms":  38.8,
+                             "output_chars":  130
+                         },
+                         {
+                             "mode":  "candidate",
+                             "query":  "identificador da política de migração de shipping",
+                             "correct":  true,
+                             "path":  "docs/shipping/migration.md",
+                             "expected_path":  "docs/shipping/migration.md",
+                             "ms":  38.09,
+                             "output_chars":  138
+                         },
+                         {
+                             "mode":  "published",
+                             "query":  "conciliação assíncrona de pagamentos",
+                             "correct":  true,
+                             "path":  "docs/payments/queues.md",
+                             "expected_path":  "docs/payments/queues.md",
+                             "ms":  35.3,
+                             "output_chars":  158
+                         },
+                         {
+                             "mode":  "candidate",
+                             "query":  "conciliação assíncrona de pagamentos",
+                             "correct":  true,
+                             "path":  "docs/payments/queues.md",
+                             "expected_path":  "docs/payments/queues.md",
+                             "ms":  35.28,
+                             "output_chars":  158
+                         },
+                         {
+                             "mode":  "published",
+                             "query":  "invalidação emergencial de credenciais comprometidas",
+                             "correct":  true,
+                             "path":  "docs/security/sessions.md",
+                             "expected_path":  "docs/security/sessions.md",
+                             "ms":  35.07,
+                             "output_chars":  172
+                         },
+                         {
+                             "mode":  "candidate",
+                             "query":  "invalidação emergencial de credenciais comprometidas",
+                             "correct":  true,
+                             "path":  "docs/security/sessions.md",
+                             "expected_path":  "docs/security/sessions.md",
+                             "ms":  34.97,
+                             "output_chars":  172
+                         },
+                         {
+                             "mode":  "published",
+                             "query":  "limites de autenticação",
+                             "correct":  false,
+                             "path":  null,
+                             "expected_path":  "docs/auth/limits.md",
+                             "ms":  36.55,
+                             "output_chars":  0
+                         },
+                         {
+                             "mode":  "candidate",
+                             "query":  "limites de autenticação",
+                             "correct":  true,
+                             "path":  "docs/auth/limits.md",
+                             "expected_path":  "docs/auth/limits.md",
+                             "ms":  41.01,
+                             "output_chars":  232
+                         },
+                         {
+                             "mode":  "published",
+                             "query":  "permissões de estoque",
+                             "correct":  false,
+                             "path":  null,
+                             "expected_path":  "docs/inventory/permissions.md",
+                             "ms":  37.96,
+                             "output_chars":  0
+                         },
+                         {
+                             "mode":  "candidate",
+                             "query":  "permissões de estoque",
+                             "correct":  true,
+                             "path":  "docs/inventory/permissions.md",
+                             "expected_path":  "docs/inventory/permissions.md",
+                             "ms":  40,
+                             "output_chars":  144
+                         },
+                         {
+                             "mode":  "published",
+                             "query":  "configuração de pagamentos",
+                             "correct":  false,
+                             "path":  "docs/payments/queues.md",
+                             "expected_path":  "docs/payments/configuration.md",
+                             "ms":  36.7,
+                             "output_chars":  158
+                         },
+                         {
+                             "mode":  "candidate",
+                             "query":  "configuração de pagamentos",
+                             "correct":  true,
+                             "path":  "docs/payments/configuration.md",
+                             "expected_path":  "docs/payments/configuration.md",
+                             "ms":  35.38,
+                             "output_chars":  146
+                         },
+                         {
+                             "mode":  "published",
+                             "query":  "segurança integrações",
+                             "correct":  false,
+                             "path":  null,
+                             "expected_path":  "docs/security/integrations.md",
+                             "ms":  36.46,
+                             "output_chars":  0
+                         },
+                         {
+                             "mode":  "candidate",
+                             "query":  "segurança integrações",
+                             "correct":  true,
+                             "path":  "docs/security/integrations.md",
+                             "expected_path":  "docs/security/integrations.md",
+                             "ms":  35.43,
+                             "output_chars":  144
+                         },
+                         {
+                             "mode":  "published",
+                             "query":  "envio eventos",
+                             "correct":  false,
+                             "path":  null,
+                             "expected_path":  "docs/shipping/events.md",
+                             "ms":  40,
+                             "output_chars":  0
+                         },
+                         {
+                             "mode":  "candidate",
+                             "query":  "envio eventos",
+                             "correct":  true,
+                             "path":  "docs/shipping/events.md",
+                             "expected_path":  "docs/shipping/events.md",
+                             "ms":  35.35,
+                             "output_chars":  132
+                         },
+                         {
+                             "mode":  "published",
+                             "query":  "monitoramento operações",
+                             "correct":  false,
+                             "path":  null,
+                             "expected_path":  "docs/operations/monitoring.md",
+                             "ms":  35.65,
+                             "output_chars":  0
+                         },
+                         {
+                             "mode":  "candidate",
+                             "query":  "monitoramento operações",
+                             "correct":  false,
+                             "path":  null,
+                             "expected_path":  "docs/operations/monitoring.md",
+                             "ms":  35.38,
+                             "output_chars":  0
+                         },
+                         {
+                             "mode":  "published",
+                             "query":  "inventory storage",
+                             "correct":  true,
+                             "path":  "docs/inventory/storage.md",
+                             "expected_path":  "docs/inventory/storage.md",
+                             "ms":  35.21,
+                             "output_chars":  136
+                         },
+                         {
+                             "mode":  "candidate",
+                             "query":  "inventory storage",
+                             "correct":  true,
+                             "path":  "docs/inventory/storage.md",
+                             "expected_path":  "docs/inventory/storage.md",
+                             "ms":  35.75,
+                             "output_chars":  136
+                         },
+                         {
+                             "mode":  "published",
+                             "query":  "shipping migration",
+                             "correct":  true,
+                             "path":  "docs/shipping/migration.md",
+                             "expected_path":  "docs/shipping/migration.md",
+                             "ms":  42.4,
+                             "output_chars":  138
+                         },
+                         {
+                             "mode":  "candidate",
+                             "query":  "shipping migration",
+                             "correct":  true,
+                             "path":  "docs/shipping/migration.md",
+                             "expected_path":  "docs/shipping/migration.md",
+                             "ms":  36.31,
+                             "output_chars":  138
+                         }
+                     ]
+}

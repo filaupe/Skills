@@ -2,8 +2,10 @@ mod benchmark;
 mod brief;
 mod code;
 mod find;
+mod intent;
 mod knowledge;
 mod knowledge_bench;
+mod lexicon;
 mod markdown;
 mod mcp;
 mod metadata;
@@ -191,6 +193,36 @@ enum Commands {
         max_lines: usize,
         #[arg(long, default_value_t = 4000)]
         max_chars: usize,
+    },
+    /// Batch project evidence in one read-only call (same engine as project_context).
+    Context {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// Route one natural request instead of structured inputs.
+        #[arg(long)]
+        request: Option<String>,
+        /// Expand ranked candidates after insufficient compact evidence.
+        #[arg(long)]
+        expand: bool,
+        #[arg(long)]
+        query: Vec<String>,
+        #[arg(long)]
+        symbol: Vec<String>,
+        #[arg(long)]
+        file: Vec<String>,
+        #[arg(long)]
+        changed: Vec<String>,
+        /// Markdown file or file#anchor. Repeat for independent sections.
+        #[arg(long)]
+        section: Vec<String>,
+        #[arg(long)]
+        audit_index: Option<String>,
+        #[arg(long)]
+        scope: Vec<String>,
+        #[arg(long)]
+        max_chars: Option<usize>,
+        #[arg(long)]
+        cache_dir: Option<PathBuf>,
     },
     /// Serve documentation tools over MCP STDIO; root is fixed at startup.
     Mcp {
@@ -577,6 +609,39 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 brief::section(&result);
             } else {
                 emit(&result, pretty)?;
+            }
+            Ok(0)
+        }
+        Commands::Context {
+            root,
+            request,
+            expand,
+            query,
+            symbol,
+            file,
+            changed,
+            section,
+            audit_index,
+            scope,
+            max_chars,
+            cache_dir,
+        } => {
+            let sections: Vec<_> = section
+                .iter()
+                .map(|s| match s.split_once('#') {
+                    Some((file, anchor)) => json!({"file":file,"anchor":anchor}),
+                    None => json!({"file":s}),
+                })
+                .collect();
+            let request = json!({
+                "request":request,"expand":expand,"queries":query,"symbols":symbol,"files":file,"changed":changed,
+                "sections":sections,"audit_index":audit_index,"scopes":scope,"max_chars":max_chars
+            });
+            let text = mcp::run_context(&root, request, cache_dir)?;
+            if brief {
+                print!("{text}");
+            } else {
+                emit(&json!({"text":text}), pretty)?;
             }
             Ok(0)
         }
