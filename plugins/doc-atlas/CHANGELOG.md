@@ -1,16 +1,18 @@
-# DocAtlas 0.8.0-beta.1 (candidate)
+# DocAtlas 0.8.0-beta.1
 
-- Local SQLite operational metrics, context reduction estimates, CLI stats/gain and selected Codex JSONL analysis.
-- User-local CLI installation and PATH integration on Windows; stable registration path, POSIX PATH guidance.
-- Full setup offers only necessary, separately approved CLI/PATH/MCP changes after a read-only preflight; customized registrations remain untouched.
-- Resumable agent benchmarks; setup and MCP token targets still under validation.
+Pré-release para validação operacional.
 
+- Monitoramento local em SQLite: `stats` e `gain`, filtros por projeto/período, latência e reuso dos índices. Leitura opcional de logs JSONL do Codex, com tokens reais separados de estimativas de contexto.
+- Instalação assistida do CLI, configuração do PATH do usuário no Windows e registro MCP por caminho estável, com preflight somente leitura e consentimento explícito. Preserva configurações personalizadas e oferece fallback autorizado.
 - `setup-status` somente leitura no CLI e MCP permite encerrar reexecuções sem alterações.
 - Guia v6 mais direto, recuperação conjunta de código e documentos e sinalização de evidência parcial.
 - Snapshot e registros incrementais do índice de símbolos, com SHA-256 e compactação limitada.
 - Diário transacional incremental, sem File.Replace; escrita verificada por bloqueio exclusivo e recuperação por sequência/hash.
 - Preflight econômico: resumo de validação, inspeção de relatórios paginada e extração de tabelas Markdown somente leitura, sem migrador nativo.
 - Busca de símbolos com seletor arquivo#nome, alternativas compactas, qualificação de namespaces C# e processamento em lotes.
+- Benchmarks de agentes com retomada por checkpoint e separação de falhas de infraestrutura. Metas de tokens/setup e conformidade MCP ainda não comprovadas na versão final; consulte os relatórios históricos.
+
+A adoção documental permanece no schema 2. O `gain` não mede tokens efetivamente economizados pelo agente. A coleta não envia dados pela rede. A plataforma e o status de teste de cada binário devem constar no pacote da release.
 
 # DocAtlas 0.7.0
 

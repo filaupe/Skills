@@ -4,7 +4,16 @@ Marketplace de plugins e skills para agentes de IA no Codex.
 
 | Plugin | Versão | Descrição |
 | --- | --- | --- |
-| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.8.0-beta.1 (candidata) | Adoção documental, migração e inteligência local de projetos. |
+| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.8.0-beta.1 (pré-release) | Adoção documental, migração e inteligência local de projetos. |
+
+## Novidades da 0.8.0-beta.1
+
+- Adoção incremental com `setup-status`: encerra quando o projeto já está atualizado.
+- Protocolo v6 de recuperação de código/documentação e persistência incremental do índice de símbolos.
+- Instalação assistida de CLI/PATH/MCP com consentimento explícito, sem sobrescrever configurações personalizadas.
+- `docatlas gain` e `docatlas stats`: métricas locais em SQLite, filtros por projeto/período e análise opcional de logs Codex.
+
+Esta é uma pré-release para validação prática, não a versão estável. Veja o [changelog](plugins/doc-atlas/CHANGELOG.md), a [documentação de instalação](plugins/doc-atlas/references/instalacao.md) e a [metodologia de benchmarks](benchmarks/README.md).
 
 ## Instalação e atualização
 
@@ -13,14 +22,14 @@ codex plugin marketplace add filaupe/Skills --ref marketplace
 codex plugin add doc-atlas@filaupe-skills
 ```
 
-Para atualizar uma instalação existente:
+Para atualizar uma instalação existente que já usa a branch marketplace:
 
 ```powershell
 codex plugin marketplace upgrade filaupe-skills
 codex plugin add doc-atlas@filaupe-skills
 ```
 
-A branch marketplace recebe os seis binários compilados pelo workflow de release. A branch main contém o código-fonte e pode conter binários de uma versão anterior; compile antes de instalar uma candidata local. Os instaladores recusam binários com versão diferente do manifesto. Em um checkout local, use `codex plugin marketplace add .` no lugar do primeiro comando. A distribuição contém binários Windows, Linux e macOS (x64/ARM64); não exige Rust, Python, Node ou modelos de IA locais em tempo de uso.
+A branch marketplace é o canal de distribuição dos pacotes verificados. Se a origem antiga do marketplace aponta para main, registre a origem com `--ref marketplace` antes de atualizar. Consulte as notas da [pré-release](https://github.com/filaupe/Skills/releases) para saber quais plataformas foram efetivamente publicadas. A branch main contém o código-fonte e pode conter binários de uma versão anterior; compile antes de instalar uma candidata local. Os instaladores recusam binários com versão diferente do manifesto. Em um checkout local, use `codex plugin marketplace add .` no lugar do primeiro comando. O projeto suporta builds para Windows, Linux e macOS (x64/ARM64). Nas plataformas empacotadas, o CLI não exige Rust, Python, Node ou modelos de IA locais em tempo de uso.
 
 ### Instalação do CLI no PATH e registro do MCP
 
@@ -52,9 +61,11 @@ docatlas stats --codex-log "C:/path/to/session.jsonl"
 
 As chamadas CLI e MCP gravam somente dados numéricos e identificadores com hash salgado, no SQLite local. Não há envio de telemetria, nem leitura automática de históricos do Codex. A comparação `gain` é uma estimativa de contexto (bytes UTF-8 / 4), usando o tamanho integral dos arquivos selecionados como evidência; não mede economia causal de tokens do agente. Para medir tokens reais, forneça explicitamente um log JSONL. Consulte [monitoramento](plugins/doc-atlas/references/monitoramento.md).
 
+O histórico inicia no primeiro uso bem-sucedido com coleta habilitada. Para acompanhar um projeto, execute `docatlas stats --project --days 7` dentro de sua raiz. A coleta depende de permissão de escrita no diretório local de métricas; uma falha de coleta não impede a consulta. Os exemplos sintéticos de benchmark não devem contaminar o histórico operacional. Use `$env:DOCATLAS_METRICS = '0'` no PowerShell quando desejar desabilitar a coleta.
+
 ## Instalação assistida na primeira adoção
 
-Se preferir não executar os instaladores manualmente, invoque `$doc-atlas-setup` após instalar o plugin. O agente verifica CLI, PATH e MCP sem escrita e pede autorização apenas para as ações necessárias. Se o ambiente estiver pronto, não pede permissão. A negativa não impede a adoção com ferramentas compatíveis. Veja [instalação assistida](plugins/doc-atlas/references/instalacao.md).
+Se preferir não executar os instaladores manualmente, invoque `$doc-atlas-setup` após instalar o plugin. O agente verifica CLI, PATH e MCP sem escrita e pede autorização apenas para as ações necessárias. Se tiver acabado de instalar/atualizar o CLI ou o MCP, abra uma nova sessão Codex para carregar a configuração. Se o ambiente estiver pronto, não pede permissão. A negativa não impede a adoção com ferramentas compatíveis. Veja [instalação assistida](plugins/doc-atlas/references/instalacao.md).
 
 ## Uso: adote uma vez, consulte normalmente
 
@@ -101,7 +112,7 @@ O schema documental continua 2; o guia possui versão própria. Adoção e organ
 
 ## Desenvolvimento e distribuição
 
-Rust >= 1.90 e Cargo são necessários apenas para compilar. Use `cargo test --locked` e `cargo build --release --locked`. A distribuição Windows x64 usa CRT estático; demais alvos usam a imagem Docker fixada no script. Para reproduzir:
+Rust >= 1.90 e Cargo são necessários apenas para compilar. Use `cargo test --locked` e `cargo build --release --locked`. O executável Windows x64 usa CRT estático. Os builds multiplataforma usam a matriz nativa de GitHub Actions ou, alternativamente, a imagem Docker fixada no script. Para reproduzir:
 
 ```powershell
 .\build-release.ps1 -DockerContext g15 -StageUnixExecutables
@@ -112,7 +123,7 @@ Omita `-DockerContext` para usar o contexto atual. Windows ARM64 e macOS precisa
 - [Exemplos](examples/doc-atlas/README.md)
 - [Benchmarks e metodologia](benchmarks/README.md)
 
-Resultados offline não equivalem a economia de tokens do Codex. Avalie tarefas recorrentes após adoção, prompts neutros, controle sem plugin, acerto factual, latência, tokens em cache e chamadas efetivas.
+Os resultados históricos da candidata inicial demonstraram 18/21 tarefas conformes ao critério estrito (85,71%) e redução mediana de 92,47% na persistência do índice de uma alteração. A matriz final com agentes reais foi interrompida; não há comprovação de 80% de economia total no setup nem de 95% de conformidade MCP para a versão publicada. Resultados offline não equivalem a economia de tokens do Codex. Avalie tarefas recorrentes após adoção, prompts neutros, controle sem plugin, acerto factual, latência, tokens em cache e chamadas efetivas.
 
 ## Licença
 

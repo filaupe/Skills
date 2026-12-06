@@ -2,6 +2,8 @@
 
 ## Reexecução e protocolo com agentes reais
 
+Os relatórios de 06/12/2026 registram uma candidata anterior, não a versão publicada: [matriz inicial](results/improvements-initial-20261206.json) e [persistência incremental](results/symbol-persistence-20261206.json). O critério estrito inicial foi atendido em 18/21 tarefas (85,71%); o teste sintético de persistência em Windows x64 obteve redução mediana de 92,47% para um arquivo e 92,34% para quatro. A matriz final não foi concluída por limite de uso; seus resultados parciais não certificam a pré-release. Após a mudança dos binários/skills/prompts, não reutilize checkpoints incompatíveis. Não interprete a estimativa de contexto `gain` como economia medida de tokens.
+
 `run-improvements.ps1` compara em pares uma versão anterior e a candidata, com binários e diretórios do plugin fornecidos explicitamente:
 
 ```powershell
