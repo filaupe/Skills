@@ -1,0 +1,74 @@
+{
+  "version": "0.8.0-beta.1",
+  "source_commit": "9d9e5a56b9c1d4e1fab8f6cfde69d3b7c5c87efe",
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "cross_compiler": "Zig 0.15.2 / cargo-zigbuild 0.24.1",
+  "platforms": [
+    {
+      "platform": "windows-x64",
+      "target": "x86_64-pc-windows-msvc",
+      "path": "windows-x64/docatlas.exe",
+      "format": "PE",
+      "machine": "0x8664",
+      "sha256": "ea6ecf5b4a8567c4927d71ac0db0ab7d5b52e3172542bdd5c806ec1ffa1fa215",
+      "size_bytes": 23330816,
+      "runtime": "passed_windows_x64_smoke_and_tests"
+    },
+    {
+      "platform": "windows-arm64",
+      "target": "aarch64-pc-windows-gnullvm",
+      "path": "windows-arm64/docatlas.exe",
+      "format": "PE",
+      "machine": "0xaa64",
+      "sha256": "8a8c10e4e4bcbeae1f440a30bbd1048b5d8cde8e45f7bd4b2e64f99a12da942c",
+      "size_bytes": 20004352,
+      "runtime": "not_executed_cross_compiled"
+    },
+    {
+      "platform": "linux-x64",
+      "target": "x86_64-unknown-linux-musl",
+      "path": "linux-x64/docatlas",
+      "format": "ELF",
+      "machine": "0x3e",
+      "sha256": "929a22b7bb1adbc51a86fb6bc3af600a52f35361076a536a9b27bcc444336d17",
+      "size_bytes": 21896648,
+      "runtime": "not_executed_cross_compiled"
+    },
+    {
+      "platform": "linux-arm64",
+      "target": "aarch64-unknown-linux-musl",
+      "path": "linux-arm64/docatlas",
+      "format": "ELF",
+      "machine": "0xb7",
+      "sha256": "182191f1e64aab9c3b159e61ce7391f1cc1d1c9c233072b66ab144248f8b7ea8",
+      "size_bytes": 20499696,
+      "runtime": "not_executed_cross_compiled"
+    },
+    {
+      "platform": "macos-x64",
+      "target": "x86_64-apple-darwin",
+      "path": "macos-x64/docatlas",
+      "format": "Mach-O",
+      "machine": "0x1000007",
+      "sha256": "ed0ec79d9195c31ca3657f7e4478aea18ba23b8144e2846f022e833280bb4582",
+      "size_bytes": 21423120,
+      "runtime": "not_executed_cross_compiled"
+    },
+    {
+      "platform": "macos-arm64",
+      "target": "aarch64-apple-darwin",
+      "path": "macos-arm64/docatlas",
+      "format": "Mach-O",
+      "machine": "0x100000c",
+      "sha256": "3e51de7d1922c5b3d596b6fcc83afb8b767229775bd5406461ea66acad8e8b1f",
+      "size_bytes": 20711376,
+      "runtime": "not_executed_cross_compiled"
+    }
+  ],
+  "notes": [
+    "Windows x64: 77 automated tests passed, example validation and benchmark smoke tests passed.",
+    "Cross-compiled targets: architecture, executable format, version marker and SHA-256 checked; native runtime tests pending.",
+    "macOS: rustc reported missing local Xcode SDK; Zig linking completed, native compatibility remains to be verified.",
+    "Linux musl binaries: no dynamic ELF interpreter."
+  ]
+}

@@ -15,6 +15,10 @@ Marketplace de plugins e skills para agentes de IA no Codex.
 
 Esta é uma pré-release para validação prática, não a versão estável. Veja o [changelog](plugins/doc-atlas/CHANGELOG.md), a [documentação de instalação](plugins/doc-atlas/references/instalacao.md) e a [metodologia de benchmarks](benchmarks/README.md).
 
+## Distribuição desta pré-release
+
+Os seis executáveis da versão 0.8.0-beta.1 estão no pacote. Windows x64 foi validado em execução; Windows ARM64, Linux x64/ARM64 e macOS Intel/Apple Silicon foram compilados de forma cruzada e ainda requerem teste nativo. Consulte [proveniência e status dos builds](plugins/doc-atlas/bin/BUILD-STATUS.json) e [SHA-256](plugins/doc-atlas/bin/SHA256SUMS). Os binários não possuem assinatura externa.
+
 ## Instalação e atualização
 
 ```powershell
