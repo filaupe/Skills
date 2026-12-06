@@ -1,3 +1,9 @@
+# Em desenvolvimento
+
+- Diário transacional incremental, sem File.Replace; escrita verificada por bloqueio exclusivo e recuperação por sequência/hash.
+- Preflight econômico: resumo de validação, inspeção de relatórios paginada e extração de tabelas Markdown somente leitura, sem migrador nativo.
+- Busca de símbolos com seletor arquivo#nome, alternativas compactas, qualificação de namespaces C# e processamento em lotes.
+
 # DocAtlas 0.7.0
 
 - Adoção com diagnóstico inicial, plano, preparação isolada, validação por etapas e reversão; integração independente do protocolo (guia v5).

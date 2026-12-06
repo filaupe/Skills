@@ -36,7 +36,7 @@ pub struct Issue {
     pub baseline_state: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Metrics {
     pub documents_in_scope: usize,
     pub indexes: usize,
@@ -56,7 +56,7 @@ pub struct ValidationContext {
     pub doc_chars: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Report {
     pub diagnostic_schema: u32,
     pub context: ValidationContext,

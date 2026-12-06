@@ -1,6 +1,6 @@
 # Migração e organização por etapas
 
-1. Identifique o hub, leia instruções AGENTS aplicáveis e README raiz; faça um inventário de caminhos no escopo uma vez (não de conteúdo integral). Não percorra dependências, diretórios gerados, segredos, symlinks ou acervos brutos.
+1. Identifique o hub, leia instruções AGENTS aplicáveis e README raiz; faça um inventário de caminhos no escopo uma vez (não de conteúdo integral). Use [preflight econômico](setup-economico.md) para trabalhar com relatórios e catálogos em arquivos locais; não carregue dados integrais no contexto. Não percorra dependências, diretórios gerados, segredos, symlinks ou acervos brutos.
 2. Identifique o schema: ausente ou 1 é legado; 2 exige verificar cobertura e links; acima de 2 reporte incompatibilidade e não modifique a estrutura. Preserve estruturas funcionais antes de propor movimentações.
 3. Registre a validação inicial, planeje origem, destino, IDs, links de entrada e conflitos, e prepare tudo em cópia isolada conforme [transação](transacao.md). Leia integralmente cada arquivo que será consolidado, dividido, movido ou removido. Não altere um arquivo cuja versão mudou durante a operação sem reconciliar.
 4. Resolva destinos dentro do projeto autorizado, sem atravessar symlinks/junctions nem sobrescrever colisões diferentes. Se referências de entrada em código/configuração não puderem ser alteradas, preserve caminho compatível ou reporte o bloqueio.

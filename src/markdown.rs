@@ -139,7 +139,7 @@ fn explicit_html_anchors(html: &str) -> Vec<String> {
     result
 }
 
-fn cells(row: &str) -> Option<Vec<String>> {
+pub(crate) fn cells(row: &str) -> Option<Vec<String>> {
     let row = row.trim().strip_prefix('|')?.strip_suffix('|')?;
     let mut result = vec![String::new()];
     let mut escaped = false;

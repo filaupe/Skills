@@ -1288,3 +1288,94 @@ fn ignored_archive_registry_does_not_hide_documents() {
     assert_eq!(inv["archived_in_place"], 0);
     assert!(inv["paths"].to_string().contains("current.md"));
 }
+
+fn run_diagnostics(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_docatlas"))
+        .arg("diagnostics")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn setup_diagnostics_are_bounded_and_keep_global_counts() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(r, "docs/README.md", index(&[], Some(2)));
+    for i in 0..200 {
+        put(
+            r,
+            &format!("docs/note-{i}.md"),
+            "# Note\n\n[Missing](missing.md)\n",
+        );
+    }
+    let full = run(r, "validate", &["--max-issues", "10000"]);
+    assert_eq!(full.status.code(), Some(1));
+    let report_path = r.join("report.json");
+    fs::write(&report_path, &full.stdout).unwrap();
+    let out = run_diagnostics(&["--report", report_path.to_str().unwrap()]);
+    let j = data(&out);
+    assert_eq!(j["error_count"], 400);
+    assert_eq!(j["error_counts"]["unindexed_document"], 200);
+    assert_eq!(j["issues"].as_array().unwrap().len(), 0);
+    assert!(out.stdout.len() < 2000);
+    let out = run_diagnostics(&[
+        "--report",
+        report_path.to_str().unwrap(),
+        "--code",
+        "broken_link",
+        "--offset",
+        "20",
+        "--limit",
+        "3",
+    ]);
+    let j = data(&out);
+    assert_eq!(j["matched_available"], 200);
+    assert_eq!(j["next_offset"], 23);
+    assert_eq!(j["issues"].as_array().unwrap().len(), 3);
+    assert_eq!(j["error_count"], 400);
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn catalog_inspection_preserves_exact_rows_and_ignores_code_fences() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    let body="---\ndocumentation_schema: 1\n---\n\n# Records\n\n| ID | Topic | Destination |\n| --- | --- | --- |\n| A | A \\| B | [Guide](guide.md#part) |\n| B | Other | [Data](data.yml) |\n\n~~~markdown\n| Fake | Fake |\n| --- | --- |\n| 1 | 2 |\n~~~\n\n## More\n\n| Subject | Link |\n| --- | --- |\n| Last | [Other](other.md) |\n";
+    put(r, "docs/README.md", body);
+    let v = data(&run(r, "catalog-inspect", &["--file", "docs/README.md"]));
+    assert_eq!(v["table_count"], 2);
+    assert_eq!(v["total_rows"], 3);
+    assert_eq!(v["rows_shown"], 0);
+    let v = data(&run(
+        r,
+        "catalog-inspect",
+        &[
+            "--file",
+            "docs/README.md",
+            "--table",
+            "1",
+            "--rows",
+            "--limit",
+            "1",
+        ],
+    ));
+    assert_eq!(v["tables"][0]["rows"][0]["line"], 9);
+    assert_eq!(
+        v["tables"][0]["rows"][0]["raw"],
+        "| A | A \\| B | [Guide](guide.md#part) |"
+    );
+    assert_eq!(
+        v["tables"][0]["rows"][0]["raw_cells"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        v["tables"][0]["rows"][0]["links"][0]["local_path"],
+        "docs/guide.md"
+    );
+    assert_eq!(v["rows_omitted"], 1);
+    assert_eq!(fs::read_to_string(r.join("docs/README.md")).unwrap(), body);
+}

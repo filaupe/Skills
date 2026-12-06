@@ -1,11 +1,13 @@
-﻿$ErrorActionPreference='Stop'
+﻿[CmdletBinding()]
+param([string]$TestBase)
+$ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
 $repo=(Get-Location).Path
 $helper=Join-Path $repo 'plugins/doc-atlas/scripts/apply-doc-plan.ps1'
 $bin=Join-Path $repo 'target/debug/docatlas.exe'
 if(!(Test-Path -LiteralPath $bin)){throw 'Test binary missing'}
-$base=Join-Path $env:TEMP ('docatlas-transaction-test-'+[guid]::NewGuid().ToString('N'))
+$base=if($TestBase){[IO.Path]::GetFullPath($TestBase)}else{Join-Path $env:TEMP ('docatlas-transaction-test-'+[guid]::NewGuid().ToString('N'))};if(Test-Path -LiteralPath $base){throw 'TestBase already exists'}
 [IO.Directory]::CreateDirectory($base)|Out-Null
 $utf8=[Text.UTF8Encoding]::new($false)
 function Put($r,$p,$v){$f=Join-Path $r $p;[IO.Directory]::CreateDirectory((Split-Path $f -Parent))|Out-Null;[IO.File]::WriteAllText($f,$v,$utf8)}
@@ -26,7 +28,7 @@ if((Snapshot $f.root) -cne $after){throw 'Idempotence failed'}
 # Invalid shadow workspace must not modify original.
 $f=Fixture 'invalid';Put $f.stage 'docs/README.md' (Hub 2 $true);$plan=MakePlan $f.root $f.stage 'migration' @('docs/README.md') 'invalid';$before=Snapshot $f.root;$refused=$false;try{& $helper -ProjectRoot $f.root -StagedRoot $f.stage -Plan $plan -JournalDir $f.journal -Binary $bin}catch{$refused=$true;'INVALID_REJECTED '+$_.Exception.Message};if(!$refused -or (Snapshot $f.root) -cne $before){throw 'Invalid staging was applied'}
 # A real-root validation failure after application must roll back all changes.
-$f=Fixture 'rollback';Put $f.root 'docs/unplanned.md' '# Unplanned';Put $f.stage 'docs/README.md' (Hub 2 $true);Put $f.stage 'docs/area/new.md' '# Other';Put $f.stage 'AGENTS.md' $guide;$plan=MakePlan $f.root $f.stage 'migration' @('docs/README.md','docs/area/new.md','AGENTS.md') 'rollback';$before=Snapshot $f.root;$refused=$false;try{& $helper -ProjectRoot $f.root -StagedRoot $f.stage -Plan $plan -JournalDir $f.journal -Binary $bin}catch{$refused=$true;'ROLLBACK_RESULT '+$_.Exception.Message};if(!$refused -or (Snapshot $f.root) -cne $before){throw 'Rollback did not preserve original'};if((Get-Content -LiteralPath (Join-Path $f.journal 'journal.json') -Raw|ConvertFrom-Json).status -ne 'rolled-back'){throw 'Journal missing rollback status'}
+$f=Fixture 'rollback';Put $f.root 'docs/unplanned.md' '# Unplanned';Put $f.stage 'docs/README.md' (Hub 2 $true);Put $f.stage 'docs/area/new.md' '# Other';Put $f.stage 'AGENTS.md' $guide;$plan=MakePlan $f.root $f.stage 'migration' @('docs/README.md','docs/area/new.md','AGENTS.md') 'rollback';$before=Snapshot $f.root;$refused=$false;try{& $helper -ProjectRoot $f.root -StagedRoot $f.stage -Plan $plan -JournalDir $f.journal -Binary $bin}catch{$refused=$true;'ROLLBACK_RESULT '+$_.Exception.Message};if(!$refused -or (Snapshot $f.root) -cne $before){throw 'Rollback did not preserve original'};if((Get-Content -LiteralPath (Join-Path $f.journal 'events.jsonl') -Encoding UTF8|Select-Object -Last 1|ConvertFrom-Json).kind -ne 'rolled-back'){throw 'Journal missing rollback status'}
 'ROLLBACK_PASS'
 # Separate integration is allowed while schema remains unvalidated.
 $f=Fixture 'integration';Put $f.stage 'AGENTS.md' $guide;$plan=MakePlan $f.root $f.stage 'integration' @('AGENTS.md') 'integration';$old=Hash $f.root 'docs/README.md'
@@ -36,3 +38,45 @@ if((Hash $f.root 'docs/README.md') -ne $old){throw 'Integration modified schema'
 # Concurrent modifications invalidate preconditions.
 $f=Fixture 'concurrent';Put $f.stage 'docs/README.md' (Hub 2 $false);$plan=MakePlan $f.root $f.stage 'migration' @('docs/README.md') 'concurrent';Put $f.root 'docs/README.md' '# Concurrent edit';$before=Snapshot $f.root;$refused=$false;try{& $helper -ProjectRoot $f.root -StagedRoot $f.stage -Plan $plan -JournalDir $f.journal -Binary $bin}catch{$refused=$true;'CONCURRENT_REJECTED '+$_.Exception.Message};if(!$refused -or (Snapshot $f.root) -cne $before){throw 'Concurrent edit overwritten'}
 'ALL_TRANSACTION_SMOKES_PASSED'
+
+# Simulate an interruption after a durable attempt and write, before "applied".
+$f=Fixture 'recovery';Put $f.stage 'AGENTS.md' $guide
+$planPath=MakePlan $f.root $f.stage 'integration' @('AGENTS.md') 'recovery'
+$plan=Get-Content -LiteralPath $planPath -Raw -Encoding UTF8|ConvertFrom-Json
+$before=Snapshot $f.root
+[IO.Directory]::CreateDirectory((Join-Path $f.journal 'originals'))|Out-Null
+Copy-Item -LiteralPath (Join-Path $f.root 'AGENTS.md') -Destination (Join-Path $f.journal 'originals/AGENTS.md')
+$header=[ordered]@{journal_schema=2;root=$f.root;status='prepared';sequence=0;plan=$plan;created_dirs=@();attempted=@();applied=@();conflicts=@()}
+Put $f.journal 'journal.json' ($header|ConvertTo-Json -Depth 12)
+$headerHash=Hash $f.journal 'journal.json'
+$events=@((@{sequence=1;kind='applying';path='';conflicts=@()}|ConvertTo-Json -Compress),(@{sequence=2;kind='attempt';path='AGENTS.md';conflicts=@()}|ConvertTo-Json -Compress))
+Put $f.journal 'events.jsonl' (($events -join [char]10)+[char]10)
+Copy-Item -LiteralPath (Join-Path $f.stage 'AGENTS.md') -Destination (Join-Path $f.root 'AGENTS.md') -Force
+& $helper -ProjectRoot $f.root -JournalDir $f.journal -Recover
+if((Snapshot $f.root) -cne $before -or (Hash $f.journal 'journal.json') -cne $headerHash){throw 'Recovery failed or immutable header rewritten'}
+'INTERRUPTION_RECOVERY_PASS'
+# A torn record must never be interpreted as a valid transaction.
+$f=Fixture 'torn';Put $f.stage 'AGENTS.md' $guide
+$planPath=MakePlan $f.root $f.stage 'integration' @('AGENTS.md') 'torn'
+$plan=Get-Content -LiteralPath $planPath -Raw -Encoding UTF8|ConvertFrom-Json
+$header=[ordered]@{journal_schema=2;root=$f.root;status='prepared';sequence=0;plan=$plan;created_dirs=@();attempted=@();applied=@();conflicts=@()}
+Put $f.journal 'journal.json' ($header|ConvertTo-Json -Depth 12);Put $f.journal 'events.jsonl' '{"sequence":1'
+$before=Snapshot $f.root;$refused=$false
+try{& $helper -ProjectRoot $f.root -JournalDir $f.journal -Recover}catch{$refused=$true}
+if(!$refused -or (Snapshot $f.root) -cne $before){throw 'Torn journal should fail closed'}
+'TORN_JOURNAL_REFUSED'
+
+# In-place writes must not change another path via a hard link.
+$f=Fixture 'hardlink';Put $f.stage 'AGENTS.md' $guide
+$outside=Join-Path $base 'linked-outside.md'
+[IO.File]::WriteAllText($outside,'# Rules',$utf8)
+Remove-Item -LiteralPath (Join-Path $f.root 'AGENTS.md') -Force
+New-Item -ItemType HardLink -Path (Join-Path $f.root 'AGENTS.md') -Target $outside|Out-Null
+$plan=MakePlan $f.root $f.stage 'integration' @('AGENTS.md') 'hardlink'
+$oldHash=(Get-FileHash -LiteralPath $outside).Hash
+$refused=$false
+try{& $helper -ProjectRoot $f.root -StagedRoot $f.stage -Plan $plan -JournalDir $f.journal -Binary $bin}catch{$refused=$_.Exception.Message -match 'Hardlinked file refused'}
+if(!$refused -or (Get-FileHash -LiteralPath $outside).Hash -ne $oldHash){throw 'Hard link safety failed'}
+'HARDLINK_REFUSED'
+
+'ALL_TRANSACTION_TESTS_PASSED'

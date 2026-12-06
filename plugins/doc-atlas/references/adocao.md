@@ -4,13 +4,13 @@ Configure o projeto uma vez para que próximas sessões encontrem e mantenham co
 
 ## 1. Preflight
 
-Resolva a raiz autorizada; leia AGENTS aplicáveis, README raiz, hub existente e [estrutura](estrutura.md). Inventarie caminhos uma vez, sem varrer todo o conteúdo. Exclua dependências, gerados, segredos, links simbólicos/junctions e acervos brutos. Classifique: novo (sem hub), legado (schema ausente ou 1), atual (schema 2) ou futuro/inválido (superior a 2 ou não interpretável). Para futuro/inválido, reporte bloqueio sem modificar hub/guia. Leia [migração](migracao.md) para legado, consolidação ou conflitos e [transação](transacao.md) antes de qualquer escrita. Registre a validação inicial completa, hashes e um plano mínimo; identifique a versão do guia.
+Resolva a raiz autorizada; leia as instruções AGENTS aplicáveis, confira o README raiz e identifique o hub por [preflight econômico](setup-economico.md). Se somente integração, pule inventário e validação integral. Se schema e guia atuais, valide por resumo e encerre sem escrita quando corretos. Para migração, inventarie caminhos uma vez; não abra o hub grande inteiro. Exclua dependências, gerados, segredos, links simbólicos/junctions e acervos brutos. Classifique: novo (sem hub), legado (schema ausente ou 1), atual (schema 2) ou futuro/inválido (superior a 2 ou não interpretável). Para futuro/inválido, reporte bloqueio sem modificar hub/guia. Leia [migração](migracao.md) para legado, consolidação ou conflitos e [transação](transacao.md) antes de qualquer escrita. Registre a validação inicial completa, hashes e um plano mínimo em arquivos privados locais; leia somente contagens e amostras. Identifique a versão do guia. Erros iniciais são baseline, não impedimento para preparar correções.
 
 ## 2. Construção ou migração em cópia isolada
 
 - Novo: crie apenas documentação real e um hub mínimo na cópia. Existente: preserve o hub funcional, caminhos, documentos e metadados. Classifique ativos, históricos úteis e acervo conforme [estrutura](estrutura.md); preserve originais no lugar quando possível. Não reclassifique para esconder erros.
 - Prepare alterações e backup de acordo com [transação](transacao.md). Compare a validação inicial e a prévia com `--allow-legacy` e `--baseline`, sem afrouxar o escopo. Exija zero erros antes de promover o schema na cópia; valide novamente em modo estrito e aplique somente por transação reversível. Valide a raiz real após aplicar. Em caso de falha, restaure as alterações da migração.
-- Se bloqueada, não aplique alterações documentais parciais. Havendo hub existente utilizável, prossiga apenas com integração independente do protocolo. Um pedido de somente integração nunca altera schema, catálogos ou corpos documentais.
+- Se bloqueada, não aplique alterações documentais parciais. Se o hub já existe e o guia ainda não foi integrado, a integração independente pode ocorrer antes da preparação de uma migração extensa. Havendo hub existente utilizável, prossiga apenas com integração independente do protocolo. Um pedido de somente integração nunca altera schema, catálogos ou corpos documentais.
 
 ## 3. Integração permanente — obrigatória no setup
 

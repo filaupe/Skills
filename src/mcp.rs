@@ -795,6 +795,16 @@ fn project_context(
                     g.declarations
                 );
             }
+            for alt in &g.alternatives {
+                let _ = writeln!(
+                    one,
+                    "Alternative {}:{} [{}] {}",
+                    clean(&alt.path),
+                    alt.start_line,
+                    alt.kind,
+                    clean(&alt.name)
+                );
+            }
             for h in g.hits {
                 let _ = writeln!(
                     one,
@@ -836,7 +846,7 @@ fn schemas() -> Vec<Tool> {
                 "request":{"type":"string","maxLength":1000,"description":"Optional natural request instead of structured inputs; routes explicit impact paths, audits or source symbols conservatively."},
                 "expand":{"type":"boolean","description":"Default false. Use true only to compare additional candidates after insufficient compact evidence."},
                 "queries":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Short independent topics or identifiers; lightweight Portuguese/English technical vocabulary. Prefer exact project terms."},
-                "symbols":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Actual class/function/constant names; path not required."},
+                "symbols":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Actual or qualified identifiers; use project-relative source/path.ext#Name when known to disambiguate without a broad scan."},
                 "source_scopes":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Optional project-relative source directories for symbol discovery only; omit to search the project."},
                 "files":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Known source files for syntax maps."},
                 "changed":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Paths planned for change/rename/removal: find directly and transitively affected documents."},

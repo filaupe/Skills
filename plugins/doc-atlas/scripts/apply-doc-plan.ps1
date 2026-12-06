@@ -28,6 +28,14 @@ function PlainPath([string]$path){
  }
  return $full
 }
+# In-place writes must not mutate another file through a hard link.
+function WritablePath([string]$path){
+ $p=PlainPath $path
+ if(Test-Path -LiteralPath $p -PathType Leaf){
+  if((Get-Item -LiteralPath $p -Force).LinkType -eq 'HardLink'){throw 'Hardlinked file refused'}
+ }
+ return $p
+}
 function Root([string]$path,[bool]$mustExist){
  if(![IO.Path]::IsPathRooted($path)){throw 'Use absolute root paths'}
  $full=PlainPath $path
@@ -43,7 +51,7 @@ function Rel([string]$p){
  return $p
 }
 function ResolveFile([string]$base,[string]$rel){
- $p=PlainPath (Join-Path $base (Rel $rel))
+ $p=WritablePath (Join-Path $base (Rel $rel))
  if(!(IsBelow $p $base) -or $p -eq $base){throw 'Path escapes authorized root'}
  if(Test-Path -LiteralPath $p -PathType Container){throw 'Expected file, not directory'}
  return $p
@@ -85,7 +93,7 @@ function Validate([string]$root,$p){
   $guide=ResolveFile $root 'AGENTS.md'
   if(!(Test-Path -LiteralPath $guide -PathType Leaf)){throw 'Integration must install AGENTS.md'}
   $text=[IO.File]::ReadAllText($guide)
-  if(([regex]::Matches($text,'<!-- doc-atlas:agents -->')).Count -ne 1 -or ([regex]::Matches($text,'<!-- /doc-atlas:agents -->')).Count -ne 1 -or !$text.Contains('project_context')){throw 'Integration guide missing or duplicated'}
+  if(([regex]::Matches($text,'<!-- doc-atlas:agents -->')).Count -ne 1 -or ([regex]::Matches($text,'<!-- /doc-atlas:agents -->')).Count -ne 1 -or $text.IndexOf('<!-- /doc-atlas:agents -->') -le $text.IndexOf('<!-- doc-atlas:agents -->') -or !$text.Contains('<!-- doc-atlas:guide-version: 5 -->') -or !$text.Contains('project_context')){throw 'Integration guide missing or duplicated'}
   return
  }
  $args=@('validate','--root',$root,'--index',[string]$p.index,'--max-issues','10000')
@@ -96,35 +104,101 @@ function Validate([string]$root,$p){
  $r=($result -join [char]10)|ConvertFrom-Json
  if(!$r.ok -or $r.error_count -ne 0 -or $r.truncated){throw 'Strict validation did not establish conformity'}
 }
-function SaveJournal($state){
- $statePath=Join-Path $journal 'journal.json'
- $tmp=Join-Path $journal 'journal.next'
- [IO.File]::WriteAllText($tmp,($state|ConvertTo-Json -Depth 12),$u)
- if(Test-Path -LiteralPath $statePath){
-  $swap=Join-Path $journal ('state-'+[guid]::NewGuid().ToString('N')+'.bak')
-  [IO.File]::Replace($tmp,$statePath,$swap)
-  Remove-Item -LiteralPath $swap -Force
- }else{[IO.File]::Move($tmp,$statePath)}
+# Immutable plan and append-only records. Updating the journal requires no rename/delete.
+function WriteRecord([string]$path,$value,[IO.FileMode]$mode){
+ [void](WritablePath $path)
+ $bytes=$u.GetBytes(($value|ConvertTo-Json -Depth 12 -Compress)+[char]10)
+ $stream=[IO.File]::Open($path,$mode,[IO.FileAccess]::Write,[IO.FileShare]::Read)
+ try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
 }
-function AtomicCopy([string]$source,[string]$dest,[string]$hash,$expected){
- $dir=Split-Path $dest -Parent
- [void](PlainPath $dir)
- [IO.Directory]::CreateDirectory($dir)|Out-Null
- $stamp=[guid]::NewGuid().ToString('N')
- $temp=Join-Path $dir ('.docatlas-'+$stamp+'.tmp')
- $swap=Join-Path $dir ('.docatlas-'+$stamp+'.bak')
- try{
-  [IO.File]::Copy($source,$temp,$false)
-  if(!(Same (Sha $temp) $hash)){throw 'Copy hash mismatch'}
-  [void](PlainPath $dest)
-  if(!(Same (Sha $dest) $expected)){throw 'Destination changed before atomic replacement'}
-  if(Test-Path -LiteralPath $dest){[IO.File]::Replace($temp,$dest,$swap)}
-  else{[IO.File]::Move($temp,$dest)}
-  if(!(Same (Sha $dest) $hash)){throw 'Applied hash mismatch'}
- }finally{
-  # Backup originals are also kept in the durable external journal.
-  foreach($p in @($temp,$swap)){if(Test-Path -LiteralPath $p){Remove-Item -LiteralPath $p -Force}}
+function SaveHeader($state){
+ WriteRecord (Join-Path $journal 'journal.json') $state ([IO.FileMode]::CreateNew)
+}
+function AddEvent($state,[string]$kind,[string]$path='',[string[]]$conflicts=@()){
+ $next=[int]$state.sequence+1
+ $event=[ordered]@{sequence=$next;kind=$kind;path=$path;conflicts=@($conflicts)}
+ WriteRecord (Join-Path $journal 'events.jsonl') $event ([IO.FileMode]::Append)
+ $state.sequence=$next
+ if($kind -eq 'attempt'){$state.attempted=@($state.attempted)+@($path)}
+ elseif($kind -eq 'applied'){$state.applied=@($state.applied)+@($path)}
+ else{$state.status=$kind;$state.conflicts=@($conflicts)}
+}
+function ReadJournal{
+ $state=LoadJson (Join-Path $journal 'journal.json')
+ if($state.journal_schema -ne 2 -or $state.root -ine $root -or $state.status -ne 'prepared' -or $state.sequence -ne 0 -or @($state.attempted).Count -ne 0 -or @($state.applied).Count -ne 0){throw 'Invalid or older journal; use its original applicator for older journals'}
+ CheckPlan $state.plan
+ $p=Join-Path $journal 'events.jsonl'
+ if(!(Test-Path -LiteralPath $p)){return $state}
+ [void](PlainPath $p)
+ if(!(Test-Path -LiteralPath $p -PathType Leaf) -or (Get-Item -LiteralPath $p).Length -gt 16MB){throw 'Invalid event log'}
+ $raw=[IO.File]::ReadAllText($p,$u)
+ if($raw.Length -and !$raw.EndsWith([string][char]10)){throw 'Incomplete journal record; preserve backups for manual review'}
+ foreach($line in $raw.Split([char]10)){
+  if(!$line){continue}
+  try{$e=$line|ConvertFrom-Json}catch{throw 'Invalid journal record; preserve backups for manual review'}
+  if($e.sequence -ne ([int]$state.sequence+1)){throw 'Invalid journal sequence'}
+  $state.sequence=$e.sequence
+  switch($e.kind){
+   'applying'{if($state.status -ne 'prepared'){throw 'Invalid journal transition'};$state.status='applying'}
+   'attempt'{
+    if($state.status -ne 'applying' -or @($state.attempted).Count -ne @($state.applied).Count -or @($state.attempted).Count -ge @($state.plan.files).Count -or $e.path -cne $state.plan.files[@($state.attempted).Count].path){throw 'Invalid attempted path'}
+    $state.attempted=@($state.attempted)+@([string]$e.path)
+   }
+   'applied'{
+    if($state.status -ne 'applying' -or @($state.attempted).Count -ne (@($state.applied).Count+1) -or $e.path -cne $state.attempted[-1]){throw 'Invalid applied path'}
+    $state.applied=@($state.applied)+@([string]$e.path)
+   }
+   'completed'{if($state.status -ne 'applying' -or @($state.applied).Count -ne @($state.plan.files).Count){throw 'Invalid completion'};$state.status='completed'}
+   'rolled-back'{if($state.status -notin @('prepared','applying','rollback-incomplete')){throw 'Invalid rollback transition'};$state.status='rolled-back'}
+   'rollback-incomplete'{if($state.status -notin @('prepared','applying','rollback-incomplete')){throw 'Invalid rollback transition'};$state.status='rollback-incomplete';$state.conflicts=@($e.conflicts)}
+   default{throw 'Unknown journal record'}
+  }
  }
+ return $state
+}
+function StreamHash([IO.FileStream]$stream){
+ $stream.Position=0
+ $sha=[Security.Cryptography.SHA256]::Create()
+ try{return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+}
+# Exclusive checked overwrite, preserving existing file ACLs. This is recoverable
+# but not an atomic replacement during machine failure. Unexpected hashes fail closed.
+function ApplyFile([string]$source,[string]$dest,[string]$hash,$expected){
+ [void](PlainPath $source);[void](WritablePath $dest)
+ $dir=Split-Path $dest -Parent
+ [IO.Directory]::CreateDirectory($dir)|Out-Null
+ $sourceStream=[IO.File]::Open($source,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+ try{
+  if($sourceStream.Length -gt 8MB){throw 'Markdown file exceeds size limit'}
+  $buffer=New-Object byte[] ([int]$sourceStream.Length)
+  $offset=0
+  while($offset -lt $buffer.Length){$n=$sourceStream.Read($buffer,$offset,$buffer.Length-$offset);if($n -eq 0){throw 'Short staged read'};$offset+=$n}
+  $digest=[Security.Cryptography.SHA256]::Create()
+  try{$actual=([BitConverter]::ToString($digest.ComputeHash($buffer))).Replace('-','').ToLowerInvariant()}finally{$digest.Dispose()}
+  if(!(Same $actual $hash)){throw 'Staged bytes changed'}
+ }finally{$sourceStream.Dispose()}
+ $mode=if($null -eq $expected){[IO.FileMode]::CreateNew}else{[IO.FileMode]::Open}
+ $stream=[IO.File]::Open($dest,$mode,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+ $wrote=$false;$original=$null
+ try{
+  if($null -ne $expected){
+   if(!(Same (StreamHash $stream) $expected)){throw 'Destination changed before exclusive write'}
+   if($stream.Length -gt 8MB){throw 'Original file exceeds size limit'}
+   $original=New-Object byte[] ([int]$stream.Length)
+   $stream.Position=0;$offset=0
+   while($offset -lt $original.Length){$n=$stream.Read($original,$offset,$original.Length-$offset);if($n -eq 0){throw 'Short original read'};$offset+=$n}
+  }
+  $stream.Position=0;$wrote=$true
+  $stream.Write($buffer,0,$buffer.Length)
+  $stream.SetLength($buffer.Length);$stream.Flush($true)
+  if(!(Same (StreamHash $stream) $hash)){throw 'Applied hash mismatch'}
+ }catch{
+  $cause=$_.Exception.Message
+  if($wrote -and $null -ne $original){
+   try{$stream.Position=0;$stream.Write($original,0,$original.Length);$stream.SetLength($original.Length);$stream.Flush($true);if(!(Same (StreamHash $stream) $expected)){throw 'Restoration hash mismatch'}}catch{throw 'Write and immediate restoration failed; preserve journal for recovery'}
+  }
+  throw $cause
+ }finally{$stream.Dispose()}
 }
 function Rollback($state){
  $conflicts=[Collections.Generic.List[string]]::new()
@@ -138,7 +212,7 @@ function Rollback($state){
    else{
     $backup=ResolveFile (Join-Path $journal 'originals') $f.path
     if(!(Same (Sha $backup) $f.before)){throw 'Backup is missing or altered'}
-    AtomicCopy $backup $dest $f.before $f.after
+    ApplyFile $backup $dest $f.before $f.after
    }
   }catch{$conflicts.Add([string]$f.path)}
  }
@@ -154,19 +228,23 @@ function Rollback($state){
    }
   }catch{}
  }
- $state.status=if($conflicts.Count){'rollback-incomplete'}else{'rolled-back'}
- $state.conflicts=@($conflicts.ToArray());SaveJournal $state
+ $rollbackStatus=if($conflicts.Count){'rollback-incomplete'}else{'rolled-back'}
+ AddEvent $state $rollbackStatus -conflicts @($conflicts.ToArray())
  if($conflicts.Count){throw "Rollback incomplete: $($conflicts.Count) conflict(s); retain journal and resolve manually"}
 }
 $root=Root $ProjectRoot $true
 $journal=Root $JournalDir ([bool]$Recover)
 if((IsBelow $journal $root) -or (IsBelow $root $journal)){throw 'Journal must be outside the project'}
 if($Recover){
- $state=LoadJson (Join-Path $journal 'journal.json')
- if($state.journal_schema -ne 1 -or $state.root -ine $root -or $state.status -notin @('prepared','applying','rollback-incomplete')){throw 'Journal is not a pending transaction for this project'}
- CheckPlan $state.plan
- Rollback $state
- 'RECOVERED: original planned files restored'
+ $lockPath=WritablePath (Join-Path $journal 'transaction.lock')
+ $lock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+ try{
+  $state=ReadJournal
+  if($state.status -notin @('prepared','applying','rollback-incomplete')){throw 'Journal is not a pending transaction for this project'}
+  CheckPlan $state.plan
+  Rollback $state
+  'RECOVERED: original planned files restored'
+ }finally{$lock.Dispose()}
  return
 }
 $staged=Root $StagedRoot $true
@@ -201,6 +279,9 @@ foreach($f in $pending){
  }
 }
 [IO.Directory]::CreateDirectory($journal)|Out-Null
+$lockPath=WritablePath (Join-Path $journal 'transaction.lock')
+$lock=[IO.File]::Open($lockPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+try{
 $originals=Join-Path $journal 'originals';[IO.Directory]::CreateDirectory($originals)|Out-Null
 foreach($f in $pending){
  if($null -eq $f.before){continue}
@@ -212,25 +293,27 @@ foreach($f in $pending){
  if(!(Same (Sha $backup) $f.before)){throw 'Backup verification failed'}
 }
 $p.files=@($pending.ToArray()|Sort-Object @{Expression={if($_.path -ieq $p.index){1}else{0}}},path)
-$state=[pscustomobject]@{journal_schema=1;root=$root;status='prepared';plan=$p;created_dirs=@($dirs);attempted=@();conflicts=@()}
-SaveJournal $state
+$state=[pscustomobject]@{journal_schema=2;root=$root;status='prepared';sequence=0;plan=$p;created_dirs=@($dirs);attempted=@();applied=@();conflicts=@()}
+SaveHeader $state
 try{
- $state.status='applying';SaveJournal $state
+ AddEvent $state 'applying'
  # Hub last, so a schema promotion never precedes its destinations.
  $order=@($state.plan.files)
  foreach($f in $order){
   $dest=ResolveFile $root $f.path
   if(!(Same (Sha $dest) $f.before)){throw 'Concurrent change during apply'}
   $source=ResolveFile $staged $f.path
-  $state.attempted=@($state.attempted)+@([string]$f.path);SaveJournal $state
-  AtomicCopy $source $dest $f.after $f.before
+  AddEvent $state 'attempt' ([string]$f.path)
+  ApplyFile $source $dest $f.after $f.before
+  AddEvent $state 'applied' ([string]$f.path)
  }
  Validate $root $p
  foreach($f in $pending){if(!(Same (Sha (ResolveFile $root $f.path)) $f.after)){throw 'Final file hash mismatch'}}
- $state.status='completed';SaveJournal $state
+ AddEvent $state 'completed'
  "APPLIED: $($pending.Count) Markdown file(s); validated $($p.mode)"
 }catch{
  $reason=$_.Exception.Message
  Rollback $state
  throw "Transaction rolled back: $reason"
 }
+}finally{$lock.Dispose()}

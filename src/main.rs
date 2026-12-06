@@ -12,6 +12,7 @@ mod mcp;
 mod metadata;
 mod retrieve;
 mod scope;
+mod setup_review;
 mod validate;
 mod validation_delta;
 
@@ -85,6 +86,40 @@ enum Commands {
         /// Compare with a complete report from the same validation context.
         #[arg(long)]
         baseline: Option<PathBuf>,
+        /// Print global counts only, without individual diagnostic messages.
+        #[arg(long)]
+        summary: bool,
+    },
+    /// Inspect a saved validation report without flooding context or rerunning validation.
+    Diagnostics {
+        #[arg(long)]
+        report: PathBuf,
+        #[arg(long)]
+        code: Option<String>,
+        #[arg(long, default_value = "all")]
+        severity: String,
+        #[arg(long)]
+        state: Option<String>,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+        /// Zero returns counts only; at most 100 details.
+        #[arg(long, default_value_t = 0)]
+        limit: usize,
+    },
+    /// Inventory real Markdown tables; optionally extract exact source rows. No migration.
+    CatalogInspect {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        table: Option<usize>,
+        #[arg(long)]
+        rows: bool,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
     },
     /// List Markdown paths without reading their contents.
     Inventory {
@@ -321,6 +356,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             max_issues,
             allow_legacy,
             baseline,
+            summary,
         } => {
             let hub = scope::relative(&index)?;
             if !scope::markdown(&hub) {
@@ -342,12 +378,52 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 validation_delta::compare(&path, &mut report)?;
             }
             let code = if report.ok { 0 } else { 1 };
-            if brief {
+            if summary {
+                emit(
+                    &setup_review::diagnostics(&report, None, "all", None, 0, 0)?,
+                    pretty,
+                )?;
+            } else if brief {
                 brief::validate(&report);
             } else {
                 emit(&report, pretty)?;
             }
             Ok(code)
+        }
+        Commands::Diagnostics {
+            report,
+            code,
+            severity,
+            state,
+            offset,
+            limit,
+        } => {
+            let report = setup_review::read_report(&report)?;
+            let view = setup_review::diagnostics(
+                &report,
+                code.as_deref(),
+                &severity,
+                state.as_deref(),
+                offset,
+                limit,
+            )?;
+            emit(&view, pretty)?;
+            Ok(0)
+        }
+        Commands::CatalogInspect {
+            root,
+            file,
+            table,
+            rows,
+            offset,
+            limit,
+        } => {
+            let path = scope::relative(&file)?;
+            let parent = path.parent().unwrap_or(Path::new(""));
+            let project = Project::new(&root, &[parent.to_owned()], &[])?;
+            let view = setup_review::catalog(&project, &path, table, rows, offset, limit)?;
+            emit(&view, pretty)?;
+            Ok(0)
         }
         Commands::Inventory {
             scope,

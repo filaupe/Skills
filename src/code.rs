@@ -138,6 +138,18 @@ fn parse(path: &Path, text: &str, limit: usize) -> Result<CodeFile, String> {
     parser.set_language(&grammar).map_err(|e| e.to_string())?;
     let tree = parser.parse(text, None).ok_or("source parse failed")?;
     let root = tree.root_node();
+    // C# file-scoped namespaces are siblings of declarations, not ancestors.
+    // Treat this as syntax-only qualification; never infer imported namespaces.
+    let file_namespace = if lang == "csharp" {
+        let mut cursor = root.walk();
+        let value = root
+            .named_children(&mut cursor)
+            .find(|n| n.kind() == "file_scoped_namespace_declaration")
+            .and_then(|n| label(n, text));
+        value
+    } else {
+        None
+    };
     let mut symbols = Vec::new();
     let mut imports = Vec::new();
     let mut stack = vec![root];
@@ -154,7 +166,18 @@ fn parse(path: &Path, text: &str, limit: usize) -> Result<CodeFile, String> {
                 if symbols.len() < limit {
                     symbols.push(Symbol {
                         name: name.clone(),
-                        qualified_name: qualified(node, &name, text),
+                        qualified_name: {
+                            let mut q = qualified(node, &name, text);
+                            if let Some(ns) = &file_namespace {
+                                if node.kind() != "file_scoped_namespace_declaration"
+                                    && q != *ns
+                                    && !q.starts_with(&format!("{ns}."))
+                                {
+                                    q = format!("{ns}.{q}");
+                                }
+                            }
+                            q
+                        },
                         kind: kind.into(),
                         start_line: node.start_position().row + 1,
                         end_line: node.end_position().row + 1,
@@ -393,6 +416,13 @@ pub struct Located {
     pub excerpt: String,
 }
 #[derive(Debug, Serialize)]
+pub struct SymbolChoice {
+    pub path: String,
+    pub name: String,
+    pub kind: String,
+    pub start_line: usize,
+}
+#[derive(Debug, Serialize)]
 pub struct LocatedGroup {
     pub query: String,
     pub hits: Vec<Located>,
@@ -400,6 +430,8 @@ pub struct LocatedGroup {
     pub declarations: usize,
     pub ambiguous: bool,
     pub qualification_missing: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<SymbolChoice>,
 }
 #[derive(Debug, Serialize)]
 pub struct LocateReport {

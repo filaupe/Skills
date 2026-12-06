@@ -1,6 +1,8 @@
 //! Incremental lexical file index and lazily cached Tree-sitter declarations.
 //! Recheck hashes and ignore rules before every lookup; retain no source text.
-use super::{identifier, parse, supported, LocateReport, Located, LocatedGroup, Symbol};
+use super::{
+    identifier, parse, supported, LocateReport, Located, LocatedGroup, Symbol, SymbolChoice,
+};
 use crate::scope::{self, Project};
 use fs2::FileExt;
 use rayon::prelude::*;
@@ -23,7 +25,7 @@ const MAX_DECLARATIONS: usize = 4096;
 const MAX_CACHED_DECLARATIONS: usize = 250_000;
 const MAX_CACHE_AST_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SNAPSHOT: u64 = 128 * 1024 * 1024;
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct IndexStats {
@@ -39,6 +41,11 @@ pub struct IndexStats {
     pub restored: usize,
     pub bytes_read: u64,
     pub elapsed_ms: f64,
+    pub inventory_ms: f64,
+    pub processing_ms: f64,
+    pub persistence_ms: f64,
+    pub targeted: bool,
+    pub workers: usize,
     pub persistent: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_note: Option<String>,
@@ -270,7 +277,81 @@ impl Disk {
         Ok(())
     }
 }
-type Ranked = (u8, Located);
+#[derive(Debug)]
+struct Selection {
+    name: String,
+    key: String,
+    file: Option<PathBuf>,
+}
+fn selection(project: &Project, query: &str) -> Result<Selection, String> {
+    let (file, name) = if let Some((raw, name)) = query.split_once('#') {
+        let file = scope::relative(Path::new(raw))?;
+        if !supported(&file)
+            || project.is_excluded(&file)
+            || scope::in_archive(&file)
+            || (!project.scopes.is_empty() && !project.scopes.iter().any(|s| file.starts_with(s)))
+        {
+            return Err(
+                "symbol file selector must be an allowed project-relative source file".into(),
+            );
+        }
+        (Some(file), name)
+    } else {
+        (None, query)
+    };
+    let key = identifier(name)
+        .ok_or("symbol names must be identifiers or qualified identifiers (at least 2 characters)")?
+        .to_owned();
+    Ok(Selection {
+        name: name.trim().replace("::", "."),
+        key,
+        file,
+    })
+}
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Rank {
+    quality: u8,
+    file_hint: u8,
+    test_hint: u8,
+}
+fn normalized_name(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+fn declaration_rank(path: &Path, s: &Symbol, query: &Selection) -> Rank {
+    let qualified = query.name.contains('.');
+    let quality = if !qualified || s.qualified_name == query.name {
+        0
+    } else if s.qualified_name.ends_with(&format!(".{}", query.name)) {
+        1
+    } else {
+        2
+    };
+    let stem = normalized_name(path.file_stem().and_then(|s| s.to_str()).unwrap_or(""));
+    let owner = s.qualified_name.rsplit('.').nth(1).unwrap_or("");
+    let file_hint = u8::from(
+        stem.is_empty()
+            || (stem != normalized_name(&s.name)
+                && (owner.is_empty() || stem != normalized_name(owner))),
+    );
+    let is_test = path.components().any(|part| {
+        let part = part.as_os_str().to_string_lossy().to_ascii_lowercase();
+        matches!(
+            part.as_str(),
+            "test" | "tests" | "__tests__" | "spec" | "specs" | "fixtures" | "mocks" | "__mocks__"
+        ) || part.contains(".test.")
+            || part.contains(".spec.")
+            || part.ends_with("_test.py")
+    });
+    Rank {
+        quality,
+        file_hint,
+        test_hint: u8::from(is_test),
+    }
+}
+type Ranked = (Rank, Located);
 fn best(hits: &mut Vec<Ranked>, limit: usize) {
     hits.sort_by(|a, b| {
         (a.0, &a.1.path, a.1.start_line, &a.1.name).cmp(&(
@@ -325,7 +406,7 @@ fn process(
     path: &Path,
     old: Option<Entry>,
     names: &[String],
-    keys: &[String],
+    queries: &[Selection],
     limit: usize,
     budget: &AtomicU64,
 ) -> Work {
@@ -390,16 +471,30 @@ fn process(
             }
         }
     };
-    let active: Vec<_> = keys
+    // One token pass for all possible query keys, rather than one scan per key.
+    let possible_keys: Vec<_> = queries
         .iter()
         .enumerate()
-        .filter(|(_, k)| {
-            possible(&entry.filter, k)
-                && text.contains(k.as_str())
-                && tokens(text).any(|s| s == k.as_str())
+        .filter(|(_, q)| {
+            q.file.as_ref().is_none_or(|p| p == path)
+                && possible(&entry.filter, &q.key)
+                && text.contains(q.key.as_str())
         })
         .map(|(i, _)| i)
         .collect();
+    let mut active = Vec::new();
+    if !possible_keys.is_empty() {
+        for token in tokens(text) {
+            for &i in &possible_keys {
+                if token == queries[i].key && !active.contains(&i) {
+                    active.push(i);
+                }
+            }
+            if active.len() == possible_keys.len() {
+                break;
+            }
+        }
+    }
     if active.is_empty() {
         w.entry = Some(entry);
         return w;
@@ -427,22 +522,15 @@ fn process(
     w.references = (0..names.len()).map(|_| Vec::new()).collect();
     w.counts = vec![[0; 3]; names.len()];
     for i in active {
-        let q = names[i].trim().replace("::", ".");
-        let suffix = format!(".{q}");
+        let query = &queries[i];
         if let Some(ast) = &entry.ast {
             for s in ast
                 .symbols
                 .iter()
-                .filter(|s| s.name == keys[i] && s.start_line <= lines.len())
+                .filter(|s| s.name == query.key && s.start_line <= lines.len())
             {
-                let rank = if s.qualified_name == q {
-                    0
-                } else if s.qualified_name.ends_with(&suffix) {
-                    1
-                } else {
-                    2
-                };
-                w.counts[i][rank as usize] += 1;
+                let rank = declaration_rank(path, s, query);
+                w.counts[i][rank.quality as usize] += 1;
                 let (body, end) =
                     excerpt(&lines, s.start_line, s.end_line.min(s.start_line + 11), 650);
                 w.declarations[i].push((
@@ -466,11 +554,11 @@ fn process(
             continue;
         }
         for (n, line) in lines.iter().enumerate() {
-            if !tokens(line).any(|s| s == keys[i]) {
+            if !tokens(line).any(|s| s == query.key) {
                 continue;
             }
             let t = line.trim_start();
-            let key = &keys[i];
+            let key = &query.key;
             let rank =
                 if t.starts_with(key.as_str()) && t[key.len()..].trim_start().starts_with('=') {
                     0
@@ -481,7 +569,11 @@ fn process(
                 };
             let (body, end) = excerpt(&lines, n + 1, (n + 3).min(lines.len()), 480);
             w.references[i].push((
-                rank,
+                Rank {
+                    quality: rank,
+                    file_hint: 0,
+                    test_hint: 0,
+                },
                 Located {
                     path: display.clone(),
                     name: names[i].clone(),
@@ -512,7 +604,7 @@ pub struct SymbolIndex {
 impl SymbolIndex {
     pub fn new(project: Project, cache_dir: Option<&Path>) -> Result<Self, String> {
         let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4)))
+            .num_threads(std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 8)))
             .build()
             .map_err(|e| e.to_string())?;
         let mut s = Self {
@@ -615,17 +707,47 @@ impl SymbolIndex {
         if names.is_empty() || names.len() > 8 || !(1..=5).contains(&limit) {
             return Err("provide 1 to 8 symbol names and limit 1..5".into());
         }
-        let keys=names.iter().map(|q|identifier(q).map(str::to_owned).ok_or("symbol names must be identifiers or qualified identifiers (at least 2 characters)")).collect::<Result<Vec<_>,_>>()?;
+        let queries = names
+            .iter()
+            .map(|q| selection(&self.project, q))
+            .collect::<Result<Vec<_>, _>>()?;
         let start = Instant::now();
-        let (paths, mut incomplete) = self.inventory();
+        let targeted = queries.iter().all(|q| q.file.is_some());
+        let (paths, mut incomplete) = if targeted {
+            let requested = queries
+                .iter()
+                .filter_map(|q| q.file.clone())
+                .collect::<std::collections::BTreeSet<_>>();
+            let found = self.project.authorized_files(&requested);
+            let incomplete = !found.problems.is_empty() || found.paths.len() != requested.len();
+            (found.paths.into_iter().collect(), incomplete)
+        } else {
+            self.inventory()
+        };
+        let inventory_ms = start.elapsed().as_secs_f64() * 1000.0;
+        // Cold hashing/filtering benefits from parallel CPU work; warm refresh
+        // is mainly small-file I/O. Avoid oversubscribing that workload.
+        if !targeted && !self.entries.is_empty() && self.pool.current_num_threads() > 4 {
+            self.pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(4)
+                .build()
+                .map_err(|e| e.to_string())?;
+        }
+        // Keep compact alternate declarations even when one excerpt was requested.
+        let keep = limit.max(3);
         let budget = AtomicU64::new(0);
         let mut stats = IndexStats {
-            persistent: self.disk.is_some(),
-            restored: self.restored,
+            persistent: self.disk.is_some() && !targeted,
+            restored: if targeted { 0 } else { self.restored },
+            inventory_ms,
+            targeted,
+            workers: self.pool.current_num_threads(),
             cache_note: self.note.clone(),
             ..Default::default()
         };
-        self.restored = 0;
+        if !targeted {
+            self.restored = 0;
+        }
         let mut declarations: Vec<Vec<Ranked>> = (0..names.len()).map(|_| Vec::new()).collect();
         let mut references: Vec<Vec<Ranked>> = (0..names.len()).map(|_| Vec::new()).collect();
         let mut next = BTreeMap::new();
@@ -633,15 +755,28 @@ impl SymbolIndex {
         let mut cached_count = 0usize;
         let mut cached_bytes = 0usize;
         let mut dirty = false;
-        // Move existing entries instead of cloning ASTs. Four workers, bounded batches.
-        for batch in paths.chunks(128) {
-            let jobs: Vec<_> = batch.iter().map(|p| (p, self.entries.remove(p))).collect();
+        // Keep full hash checks and scope protections. Larger I/O batches reduce scheduling overhead.
+        let processing = Instant::now();
+        for batch in paths.chunks(512) {
+            let jobs: Vec<_> = batch
+                .iter()
+                .map(|p| {
+                    (
+                        p,
+                        if targeted {
+                            None
+                        } else {
+                            self.entries.remove(p)
+                        },
+                    )
+                })
+                .collect();
             let project = &self.project;
             let work: Vec<_> = self.pool.install(|| {
                 jobs.into_par_iter()
                     .map(|(p, old)| {
                         let existed = old.is_some();
-                        let w = process(project, p, old, names, &keys, limit, &budget);
+                        let w = process(project, p, old, names, &queries, keep, &budget);
                         (p, existed, w)
                     })
                     .collect()
@@ -683,24 +818,31 @@ impl SymbolIndex {
                 }
                 for (i, v) in w.declarations.into_iter().enumerate() {
                     declarations[i].extend(v);
-                    best(&mut declarations[i], limit);
+                    best(&mut declarations[i], keep);
                 }
                 for (i, v) in w.references.into_iter().enumerate() {
                     references[i].extend(v);
-                    best(&mut references[i], limit);
+                    best(&mut references[i], keep);
                 }
             }
         }
-        stats.removed += self.entries.len();
-        dirty |= stats.removed > 0;
-        self.entries = next;
-        if dirty {
-            if let Some(disk) = &self.disk {
-                if let Err(e) = disk.save(&self.entries) {
-                    stats.cache_note = Some(format!("symbol snapshot not saved: {e}"));
+        stats.processing_ms = processing.elapsed().as_secs_f64() * 1000.0;
+        let persistence = Instant::now();
+        // Targeted lookups are independent of the full-project cache. They cannot
+        // remove or replace unscanned entries, and do not load/store source text.
+        if !targeted {
+            stats.removed += self.entries.len();
+            dirty |= stats.removed > 0;
+            self.entries = next;
+            if dirty {
+                if let Some(disk) = &self.disk {
+                    if let Err(e) = disk.save(&self.entries) {
+                        stats.cache_note = Some(format!("symbol snapshot not saved: {e}"));
+                    }
                 }
             }
         }
+        stats.persistence_ms = persistence.elapsed().as_secs_f64() * 1000.0;
         stats.elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         let groups = names
             .iter()
@@ -712,15 +854,33 @@ impl SymbolIndex {
                     &mut declarations[i]
                 };
                 let total = counts[i].iter().sum::<usize>();
-                let qualified = q.contains('.') || q.contains("::");
+                let qualified = queries[i].name.contains('.');
                 let exact = counts[i][0] + counts[i][1];
                 let matching = if qualified && exact > 0 { exact } else { total };
+                if qualified && exact > 0 {
+                    hits.retain(|(rank, _)| rank.quality < 2);
+                }
+                let alternatives = if matching > 1 {
+                    hits.iter()
+                        .skip(limit)
+                        .take(3)
+                        .map(|(_, h)| SymbolChoice {
+                            path: h.path.clone(),
+                            name: h.name.clone(),
+                            kind: h.kind.clone(),
+                            start_line: h.start_line,
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 LocatedGroup {
                     query: q.clone(),
-                    hits: hits.drain(..).map(|(_, h)| h).collect(),
+                    hits: hits.drain(..).take(limit).map(|(_, h)| h).collect(),
                     declarations: matching,
                     ambiguous: matching > 1,
                     qualification_missing: qualified && total > 0 && exact == 0,
+                    alternatives,
                 }
             })
             .collect();
@@ -895,5 +1055,67 @@ mod tests {
         assert_eq!(r.index.removed, 1);
         assert_eq!(r.index.reindexed, 1);
         assert_eq!(r.groups[0].hits[0].path, "b/renamed.py");
+    }
+
+    #[test]
+    fn qualified_file_selectors_and_alternatives_are_explicit() {
+        let d = tempfile::tempdir().unwrap();
+        put(
+            d.path(),
+            "a/tests/Widget.test.ts",
+            "export function Widget(){return 1;}\n",
+        );
+        put(
+            d.path(),
+            "z/Widget.ts",
+            "export function Widget(){return 2;}\n",
+        );
+        put(
+            d.path(),
+            "z/Other.ts",
+            "export function Widget(){return 3;}\n",
+        );
+        let mut idx = SymbolIndex::new(project(d.path()), None).unwrap();
+        let r = idx.locate(&name("Widget"), 1).unwrap();
+        assert!(r.groups[0].ambiguous);
+        assert_eq!(r.groups[0].hits[0].path, "z/Widget.ts");
+        assert_eq!(r.groups[0].alternatives.len(), 2);
+        let r = idx
+            .locate(&name("a/tests/Widget.test.ts#Widget"), 1)
+            .unwrap();
+        assert!(r.index.targeted);
+        assert_eq!(r.index.files, 1);
+        assert!(!r.groups[0].ambiguous);
+        assert_eq!(r.groups[0].hits[0].path, "a/tests/Widget.test.ts");
+        let r = idx.locate(&name("Widget"), 1).unwrap();
+        assert_eq!(r.index.reused, 3);
+        assert_eq!(r.index.parsed, 0);
+        assert!(idx.locate(&name("../outside.ts#Widget"), 1).is_err());
+        put(d.path(), ".gitignore", "a/tests/\n");
+        let r = idx
+            .locate(&name("a/tests/Widget.test.ts#Widget"), 1)
+            .unwrap();
+        assert!(r.incomplete);
+        assert!(r.groups[0].hits.is_empty());
+    }
+    #[test]
+    fn csharp_file_scoped_namespace_qualifies_member_without_guessing() {
+        let d = tempfile::tempdir().unwrap();
+        put(
+            d.path(),
+            "first/Worker.cs",
+            "namespace First.Core;\npublic class Worker { public void Run() {} }\n",
+        );
+        put(
+            d.path(),
+            "second/Worker.cs",
+            "namespace Second.Core;\npublic class Worker { public void Run() {} }\n",
+        );
+        let mut idx = SymbolIndex::new(project(d.path()), None).unwrap();
+        let r = idx.locate(&name("Second.Core.Worker.Run"), 3).unwrap();
+        assert_eq!(r.groups[0].hits.len(), 1);
+        assert_eq!(r.groups[0].hits[0].path, "second/Worker.cs");
+        assert!(!r.groups[0].qualification_missing);
+        assert!(!r.groups[0].ambiguous);
     }
 }
