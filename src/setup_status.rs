@@ -271,12 +271,29 @@ fn optional_read(project: &scope::Project, path: &Path) -> Result<Option<String>
     project.read(path).map(Some)
 }
 
-pub(crate) fn check_scoped(
+pub(crate) fn check_with_policy(
     root: &Path,
     index: Option<&Path>,
     scopes: &[PathBuf],
+    policy: &crate::mcp_link_policy::LinkPolicy,
 ) -> Result<Value, String> {
-    check_with_link_roots(root, index, scopes, &[])
+    let roots = policy.load()?;
+    let mut result = check_with_link_roots(root, index, scopes, &roots).map_err(|e| {
+        if roots.is_empty() {
+            e
+        } else {
+            "MCP setup validation failed under the configured link policy".into()
+        }
+    })?;
+    result["link_policy"] = json!(if roots.is_empty() { "absent" } else { "active" });
+    // Physical mappings are private and must not appear in MCP responses.
+    if !roots.is_empty() {
+        result
+            .as_object_mut()
+            .expect("setup status object")
+            .remove("link_roots");
+    }
+    Ok(result)
 }
 
 pub(crate) fn check_with_link_roots(
@@ -440,9 +457,12 @@ pub(crate) fn check_with_link_roots(
     if let Some(report) = report {
         result["error_count"] = json!(report.error_count);
         result["warning_count"] = json!(report.warning_count);
-        if !trusted_roots.is_empty() {
-            result["warning_counts"] = json!(report.warning_counts);
-        }
+        result["warning_counts"] = json!(report.warning_counts);
+        result["restricted_link_count"] = json!(report
+            .error_counts
+            .get("restricted_link")
+            .copied()
+            .unwrap_or(0));
         if !report.ok {
             result["error_counts"] = json!(report.error_counts);
         }

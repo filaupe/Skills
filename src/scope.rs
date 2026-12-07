@@ -174,7 +174,7 @@ fn same_windows_name(left: &std::ffi::OsStr, right: &std::ffi::OsStr) -> bool {
 }
 
 #[cfg(windows)]
-fn link_strip_prefix<'a>(path: &'a Path, prefix: &Path) -> Option<&'a Path> {
+pub(crate) fn link_strip_prefix<'a>(path: &'a Path, prefix: &Path) -> Option<&'a Path> {
     let mut path = path.components();
     for part in prefix.components() {
         let found = path.next()?;
@@ -186,7 +186,7 @@ fn link_strip_prefix<'a>(path: &'a Path, prefix: &Path) -> Option<&'a Path> {
 }
 
 #[cfg(not(windows))]
-fn link_strip_prefix<'a>(path: &'a Path, prefix: &Path) -> Option<&'a Path> {
+pub(crate) fn link_strip_prefix<'a>(path: &'a Path, prefix: &Path) -> Option<&'a Path> {
     path.strip_prefix(prefix).ok()
 }
 
@@ -451,6 +451,16 @@ impl Project {
 
     pub fn is_excluded(&self, path: &Path) -> bool {
         blocked(path) || self.excludes.iter().any(|p| path.starts_with(p))
+    }
+
+    // Report a policy restriction without probing a blocked target. Never
+    // suggest granting explicit exclusions, secret paths or catalog routes.
+    pub(crate) fn potentially_restricted_link(&self, path: &Path) -> bool {
+        blocked(path)
+            && !excluded_link_path(self, path)
+            && !path
+                .components()
+                .any(|p| sensitive_component(&p.as_os_str().to_string_lossy()))
     }
 
     pub fn metadata(&self, path: &Path) -> Result<Metadata, String> {

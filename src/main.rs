@@ -78,11 +78,45 @@ impl ScopeArgs {
 }
 
 #[derive(Subcommand, Debug)]
+enum LinkPolicyCommand {
+    /// Inspect the private project-bound policy.
+    Status {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+    },
+    /// Explicitly authorize ordinary link validation, never content retrieval.
+    Grant {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        #[arg(long, required = true)]
+        link_root: Vec<String>,
+        #[arg(long, required = true)]
+        yes: bool,
+    },
+    /// Revoke individual exact entries or the entire project policy.
+    Revoke {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        #[arg(long, required_unless_present = "all", conflicts_with = "all")]
+        link_root: Vec<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long, required = true)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 enum Commands {
     /// Show historical local usage, latency, cache and estimated context reduction.
     Stats(metrics::StatsArgs),
     /// Estimate context reduction against full evidence-file reads.
     Gain(metrics::StatsArgs),
+    /// Manage private, project-bound MCP link-validation consent.
+    LinkPolicy {
+        #[command(subcommand)]
+        action: LinkPolicyCommand,
+    },
     /// Check DocAtlas adoption status without changing the project.
     SetupStatus {
         #[arg(long, default_value = ".")]
@@ -94,8 +128,11 @@ enum Commands {
         #[arg(long, value_name = "PATH")]
         scope: Vec<PathBuf>,
         /// Allow ordinary links to a relative directory or ALIAS=ABSOLUTE_DIR. Repeatable.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", conflicts_with = "use_link_policy")]
         link_root: Vec<String>,
+        /// Use the same saved private link policy as the MCP (strict by default).
+        #[arg(long)]
+        use_link_policy: bool,
     },
     /// Validate a documentation hub, index coverage, links, anchors and metadata.
     Validate {
@@ -104,8 +141,11 @@ enum Commands {
         #[arg(long, default_value = "docs/README.md")]
         index: PathBuf,
         /// Allow ordinary links to a relative directory or ALIAS=ABSOLUTE_DIR. Repeatable.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", conflicts_with = "use_link_policy")]
         link_root: Vec<String>,
+        /// Use the same saved private link policy as the MCP (strict by default).
+        #[arg(long)]
+        use_link_policy: bool,
         #[arg(long, default_value_t = 4000)]
         index_chars: usize,
         #[arg(long, default_value_t = 40)]
@@ -122,6 +162,10 @@ enum Commands {
         /// Print global counts only, without individual diagnostic messages.
         #[arg(long)]
         summary: bool,
+        /// Write JSON diagnostics to a new absolute file in a private directory
+        /// outside the project. Only counts are printed to stdout.
+        #[arg(long)]
+        report_file: Option<PathBuf>,
     },
     /// Inspect a saved validation report without flooding context or rerunning validation.
     Diagnostics {
@@ -153,6 +197,10 @@ enum Commands {
         offset: usize,
         #[arg(long, default_value_t = 20)]
         limit: usize,
+        /// Export selected catalog data to a new private file outside the
+        /// project and return only counts on stdout.
+        #[arg(long)]
+        output_file: Option<PathBuf>,
     },
     /// List Markdown paths without reading their contents.
     Inventory {
@@ -391,14 +439,55 @@ fn execute(cli: Cli) -> Result<u8, String> {
             }
             Ok(0)
         }
+        Commands::LinkPolicy { action } => {
+            let report = match action {
+                LinkPolicyCommand::Status { root } => {
+                    mcp_link_policy::LinkPolicy::for_workspace(&root)?.status()?
+                }
+                LinkPolicyCommand::Grant {
+                    root,
+                    link_root,
+                    yes,
+                } => {
+                    if !yes {
+                        return Err("explicit --yes required".into());
+                    }
+                    mcp_link_policy::LinkPolicy::for_workspace(&root)?
+                        .update(true, &link_root, false)?
+                }
+                LinkPolicyCommand::Revoke {
+                    root,
+                    link_root,
+                    all,
+                    yes,
+                } => {
+                    if !yes {
+                        return Err("explicit --yes required".into());
+                    }
+                    mcp_link_policy::LinkPolicy::for_workspace(&root)?
+                        .update(false, &link_root, all)?
+                }
+            };
+            emit(&report, pretty)?;
+            Ok(0)
+        }
         Commands::SetupStatus {
             root,
             index,
             scope,
             link_root,
+            use_link_policy,
         } => {
-            let report =
-                setup_status::check_with_link_roots(&root, index.as_deref(), &scope, &link_root)?;
+            let report = if use_link_policy {
+                setup_status::check_with_policy(
+                    &root,
+                    index.as_deref(),
+                    &scope,
+                    &mcp_link_policy::LinkPolicy::for_workspace(&root)?,
+                )?
+            } else {
+                setup_status::check_with_link_roots(&root, index.as_deref(), &scope, &link_root)?
+            };
             metrics::setup_status(&report);
             emit(&report, pretty)?;
             Ok(0)
@@ -407,6 +496,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             scope,
             index,
             link_root,
+            use_link_policy,
             index_chars,
             index_entries,
             doc_chars,
@@ -414,6 +504,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             allow_legacy,
             baseline,
             summary,
+            report_file,
         } => {
             let hub = scope::relative(&index)?;
             if !scope::markdown(&hub) {
@@ -424,6 +515,11 @@ fn execute(cli: Cli) -> Result<u8, String> {
             bounded(doc_chars, 10_000_000, "doc-chars")?;
             bounded(max_issues, 10_000, "max-issues")?;
             let project = scope.project(hub.parent().unwrap_or(Path::new("")))?;
+            let link_root = if use_link_policy {
+                mcp_link_policy::LinkPolicy::for_workspace(&scope.root)?.load()?
+            } else {
+                link_root
+            };
             let link_roots = scope::LinkRoots::new(&project, &scope.root, &link_root)?;
             let limits = validate::Limits {
                 index_chars,
@@ -438,9 +534,14 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 validation_delta::compare(&path, &mut report)?;
             }
             let code = if report.ok { 0 } else { 1 };
-            if summary {
+            if summary || report_file.is_some() {
                 let mut result = setup_review::diagnostics(&report, None, "all", None, 0, 0)?;
                 result["link_roots"] = json!(report.context.link_roots);
+                if let Some(path) = report_file {
+                    let bytes = setup_review::export_json(&scope.root, &path, &report)?;
+                    result["artifact_saved"] = json!(true);
+                    result["artifact_bytes"] = json!(bytes);
+                }
                 emit(&result, pretty)?;
             } else if brief {
                 if !report.context.link_roots.is_empty() {
@@ -483,12 +584,26 @@ fn execute(cli: Cli) -> Result<u8, String> {
             rows,
             offset,
             limit,
+            output_file,
         } => {
             let path = scope::relative(&file)?;
             let parent = path.parent().unwrap_or(Path::new(""));
             let project = Project::new(&root, &[parent.to_owned()], &[])?;
             let view = setup_review::catalog(&project, &path, table, rows, offset, limit)?;
-            emit(&view, pretty)?;
+            if let Some(path) = output_file {
+                let bytes = setup_review::export_json(&root, &path, &view)?;
+                emit(
+                    &json!({
+                        "artifact_saved":true,"artifact_bytes":bytes,
+                        "table_count":view["table_count"],"total_rows":view["total_rows"],
+                        "selected_rows":view["selected_rows"],"rows_shown":view["rows_shown"],
+                        "rows_omitted":view["rows_omitted"],"row_offset_per_table":view["row_offset_per_table"]
+                    }),
+                    pretty,
+                )?;
+            } else {
+                emit(&view, pretty)?;
+            }
             Ok(0)
         }
         Commands::Inventory {
@@ -611,6 +726,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             }
             let project = scope.project(Path::new("docs"))?;
             if indexed {
+                let cache_dir = knowledge::host_cache_dir(cache_dir);
                 let mut engine = knowledge::Engine::with_cache(project, cache_dir.as_deref())?;
                 let stats = engine.refresh(max_files)?;
                 metrics::docs_index(&stats);
@@ -686,6 +802,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             } else {
                 changed
             };
+            let cache_dir = knowledge::host_cache_dir(cache_dir);
             let mut engine = knowledge::Engine::with_cache(project, cache_dir.as_deref())?;
             metrics::docs_index(&engine.refresh(2000)?);
             let report = engine.impact(&changed, limit, depth)?;
@@ -823,6 +940,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             if !(1..=10).contains(&repeat) || scope.len() > 8 {
                 return Err("repeat must be 1..10; at most 8 source scopes".into());
             }
+            let cache_dir = knowledge::host_cache_dir(cache_dir);
             let mut index =
                 code::SymbolIndex::new(Project::new(&root, &scope, &[])?, cache_dir.as_deref())?;
             let mut runs = Vec::new();

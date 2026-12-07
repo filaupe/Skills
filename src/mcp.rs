@@ -36,7 +36,7 @@ struct Atlas {
 
 // The workspace root is host-selected, not provided by the model. Refuse broad
 // roots and application/cache directories. This is not an OS sandbox.
-fn workspace(root: &Path) -> Result<PathBuf, String> {
+pub(crate) fn workspace(root: &Path) -> Result<PathBuf, String> {
     let root = root
         .canonicalize()
         .map_err(|e| format!("invalid workspace: {e}"))?;
@@ -154,6 +154,7 @@ fn cap(s: String, max: usize) -> String {
     if s.chars().count() <= max {
         return s;
     }
+    crate::metrics::output_limited(true);
     if max <= suffix.chars().count() {
         return scope::clip(suffix, max).0.to_owned();
     }
@@ -183,7 +184,7 @@ struct RelationsArgs {
     max_chars: Option<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SectionSpec {
     file: String,
@@ -212,9 +213,16 @@ struct AuditArgs {
     max_chars: Option<usize>,
 }
 
+fn dedup_items<T: Ord + Clone>(items: &mut Vec<T>) {
+    let before = items.len();
+    let mut seen = BTreeSet::new();
+    items.retain(|item| seen.insert(item.clone()));
+    crate::metrics::deduplicated(before - items.len());
+}
+
 fn retrieve_docs(
     root: &Path,
-    args: RetrieveArgs,
+    mut args: RetrieveArgs,
     cache: &mut knowledge::Cache,
     scan: bool,
 ) -> Result<String, String> {
@@ -222,6 +230,7 @@ fn retrieve_docs(
     if args.queries.len() > 8 {
         return Err("at most 8 queries".into());
     }
+    dedup_items(&mut args.queries);
     let budget = output_limit(args.max_chars)?;
     let limit = args.limit_per_query.unwrap_or(1);
     if !(1..=3).contains(&limit) {
@@ -238,20 +247,29 @@ fn retrieve_docs(
     if scan && related != 0 {
         return Err("related evidence requires the indexed engine".into());
     }
-    let result = if scan {
-        find::find(&project, &args.queries, limit, per_hit, MAX_FILES)
-    } else {
-        cache
-            .refresh(project, MAX_FILES)?
-            .search(&args.queries, limit, per_hit, related)?
-            .result
-    };
-    crate::metrics::find_result(&result);
-    let status = if result.incomplete {
-        format!(
-            "[scan incomplete; {} read problems or budget reached]\n",
-            result.problem_count
+    let (result, index) = if scan {
+        (
+            find::find(&project, &args.queries, limit, per_hit, MAX_FILES),
+            None,
         )
+    } else {
+        let indexed =
+            cache
+                .refresh(project, MAX_FILES)?
+                .search(&args.queries, limit, per_hit, related)?;
+        (indexed.result, Some(indexed.index))
+    };
+    crate::metrics::limited(result.incomplete);
+    let status = if result.incomplete {
+        if let Some(index) = index {
+            format!("[scan incomplete; read problems: {}; incomplete documents: {}; scan budget: {}; graph budget: {}]\n",
+                index.read_problems, index.incomplete_documents, index.scan_limited, index.graph_limited && related > 0)
+        } else {
+            format!(
+                "[scan incomplete; {} read problems or budget reached]\n",
+                result.problem_count
+            )
+        }
     } else {
         String::new()
     };
@@ -269,13 +287,25 @@ fn retrieve_docs(
             let (label, clipped) = scope::clip(&label, (share / 5).min(120));
             let _ = writeln!(block, "? {label}{}", if clipped { "…" } else { "" });
         }
+        crate::metrics::group(group.hits.is_empty());
         if group.hits.is_empty() {
             block.push_str("No matching evidence. Try short terms in the project's language.\n");
         }
         let hit_count = group.hits.len().max(1);
         let hit_budget = share.saturating_sub(block.chars().count() + 1) / hit_count;
         for hit in group.hits {
-            let key = (hit.path.clone(), hit.start_line, hit.end_line);
+            crate::metrics::excerpt_limited(hit.truncated);
+            crate::metrics::partial_match(
+                hit.match_note
+                    .as_ref()
+                    .is_some_and(|n| n.starts_with("partial")),
+            );
+            let key = (
+                hit.path.clone(),
+                hit.start_line,
+                hit.end_line,
+                hit.text.clone(),
+            );
             let mut item = format!("{}:{}-{}\n", clean(&hit.path), hit.start_line, hit.end_line);
             if let Some(hint) = &hit.metadata_hint {
                 let _ = writeln!(item, "[declared metadata match: {}]", clean(hint));
@@ -288,30 +318,32 @@ fn retrieve_docs(
             }
             if seen.contains(&key) {
                 item.push_str("[same evidence as above]\n");
+                crate::metrics::deduplicated(1);
             } else {
                 let evidence = clean(&hit.text);
                 let room = hit_budget.saturating_sub(item.chars().count());
-                if room > 0 {
+                let suffix = if hit.truncated {
+                    "\n[excerpt limited]\n"
+                } else {
+                    "\n"
+                };
+                let needed = evidence.chars().count() + suffix.chars().count();
+                if needed <= room && !evidence.is_empty() {
+                    item.push_str(&evidence);
+                    item.push_str(suffix);
+                    crate::metrics::evidence(&hit.path);
+                    seen.insert(key);
+                } else {
+                    // Do not count a candidate whose evidence did not fit.
                     let suffix = "\n[excerpt limited]\n";
-                    let needed = evidence.chars().count() + 1;
-                    if needed <= room && !hit.truncated {
-                        item.push_str(&evidence);
-                        item.push('\n');
-                        seen.insert(key);
-                    } else {
-                        // Only deduplicate an entire delivered excerpt. If a
-                        // previous budget clipped it, a later question can still
-                        // receive the relevant evidence.
-                        let (prefix, clipped) =
-                            scope::clip(&evidence, room.saturating_sub(suffix.chars().count()));
-                        if !prefix.is_empty() {
-                            item.push_str(prefix);
-                            if !clipped {
-                                seen.insert(key);
-                            }
-                        }
-                        item.push_str(suffix);
+                    let (prefix, _) =
+                        scope::clip(&evidence, room.saturating_sub(suffix.chars().count()));
+                    if !prefix.is_empty() {
+                        item.push_str(prefix);
+                        crate::metrics::evidence(&hit.path);
                     }
+                    item.push_str(suffix);
+                    crate::metrics::output_limited(true);
                 }
             }
             block.push_str(&cap(item, hit_budget));
@@ -360,8 +392,11 @@ fn read_sections(root: &Path, args: ReadArgs) -> Result<String, String> {
         ) {
             Ok(result) => {
                 crate::metrics::group(result.text.is_empty());
-                crate::metrics::limited(result.truncated);
-                crate::metrics::evidence(&result.path);
+                crate::metrics::excerpt_limited(result.truncated);
+                crate::metrics::output_limited(result.truncated);
+                if !result.text.is_empty() {
+                    crate::metrics::evidence(&result.path);
+                }
                 let _ = writeln!(
                     out,
                     "{}:{}-{}\n{}",
@@ -376,7 +411,7 @@ fn read_sections(root: &Path, args: ReadArgs) -> Result<String, String> {
             }
             Err(e) => {
                 crate::metrics::group(true);
-                crate::metrics::limited(true);
+                crate::metrics::unavailable(true);
                 let _ = writeln!(out, "{}: {}", scope::display(&path), clean(&e));
             }
         }
@@ -744,6 +779,32 @@ fn project_context(
             group.dedup();
         }
     }
+    // Enforce input limits before deduplication. Exact duplicate requests in
+    // a batch need no second retrieval, but separate calls may observe edits.
+    if [
+        &args.queries,
+        &args.symbols,
+        &args.files,
+        &args.changed,
+        &args.scopes,
+        &args.source_scopes,
+    ]
+    .iter()
+    .any(|a| a.len() > 8)
+        || args.sections.len() > 8
+    {
+        return Err("at most 8 items per group".into());
+    }
+    dedup_items(&mut args.queries);
+    dedup_items(&mut args.symbols);
+    dedup_items(&mut args.files);
+    dedup_items(&mut args.changed);
+    dedup_items(&mut args.sections);
+    dedup_items(&mut args.scopes);
+    dedup_items(&mut args.source_scopes);
+    if !args.changed.is_empty() || args.audit_index.is_some() {
+        crate::metrics::no_baseline();
+    }
     let expanded = args.expand;
     crate::metrics::refinement(expanded || !args.sections.is_empty());
     crate::metrics::limited(inferred_limited);
@@ -759,9 +820,9 @@ fn project_context(
             + 2 * usize::from(!args.changed.is_empty())
             + 2 * usize::from(args.audit_index.is_some());
         if expanded {
-            (2400usize.saturating_mul(items)).clamp(2400, 8000)
+            (2400usize.saturating_mul(items)).clamp(2400, MAX_OUTPUT)
         } else {
-            (1200usize.saturating_mul(items)).clamp(1200, 4000)
+            (1200usize.saturating_mul(items)).clamp(1200, 8000)
         }
     });
     let budget = requested.clamp(256, MAX_OUTPUT);
@@ -804,7 +865,7 @@ fn project_context(
         );
     }
     if source_requested && args.symbols.is_empty() && args.files.is_empty() {
-        crate::metrics::limited(true);
+        crate::metrics::unavailable(true);
         out.push_str("[source evidence not searched; provide known identifiers in symbols or source paths in files]\n");
     }
     let weights = [
@@ -818,11 +879,13 @@ fn project_context(
     let total_weight: usize = weights.iter().sum();
     let available = budget.saturating_sub(out.chars().count());
     let share = |weight: usize| available * weight / total_weight;
+    let body_share =
+        |portion: usize, label: &str| portion.saturating_sub(label.chars().count() + 2).max(256);
     let mut append = |label: &str, result: Result<String, String>, portion: usize| {
         let body = match result {
             Ok(s) => s,
             Err(e) => {
-                crate::metrics::limited(true);
+                crate::metrics::unavailable(true);
                 format!("[unavailable: {}]", clean(&e))
             }
         };
@@ -839,7 +902,7 @@ fn project_context(
             scopes: args.scopes.clone(),
             depth: Some(2),
             limit: Some(30),
-            max_chars: Some(portion.max(256)),
+            max_chars: Some(body_share(portion, "DOCUMENTATION IMPACT")),
         };
         append(
             "DOCUMENTATION IMPACT",
@@ -853,7 +916,7 @@ fn project_context(
             scopes: args.scopes.clone(),
             index: Some(index),
             max_issues: Some(100),
-            max_chars: Some(portion.max(256)),
+            max_chars: Some(body_share(portion, "DOCUMENTATION AUDIT")),
         };
         append(
             "DOCUMENTATION AUDIT",
@@ -866,7 +929,7 @@ fn project_context(
         let req = RetrieveArgs {
             queries: args.queries,
             scopes: args.scopes.clone(),
-            max_chars: Some(portion.max(256)),
+            max_chars: Some(body_share(portion, "DOCUMENTATION")),
             limit_per_query: Some(if expanded { 2 } else { 1 }),
             related: Some(0),
         };
@@ -881,7 +944,7 @@ fn project_context(
         let req = ReadArgs {
             sections: args.sections,
             scopes: args.scopes.clone(),
-            max_chars: Some(portion.max(256)),
+            max_chars: Some(body_share(portion, "DOCUMENT SECTIONS")),
         };
         append("DOCUMENT SECTIONS", read_sections(root, req), portion);
     }
@@ -957,7 +1020,7 @@ fn project_context(
         let req = CodeArgs {
             files: args.files,
             limit: Some(100),
-            max_chars: Some(portion.max(256)),
+            max_chars: Some(body_share(portion, "SOURCE FILE MAP")),
         };
         append("SOURCE FILE MAP", code_symbols(root, req), portion);
     }
@@ -1023,28 +1086,12 @@ impl Atlas {
                 if args.scopes.len() > 8 {
                     return Err("at most 8 documentation scopes".into());
                 }
-                let roots = self.link_policy.load()?;
-                let mut value = if roots.is_empty() {
-                    crate::setup_status::check_scoped(
-                        &self.root,
-                        args.index.as_deref(),
-                        &args.scopes,
-                    )?
-                } else {
-                    crate::setup_status::check_with_link_roots(
-                        &self.root,
-                        args.index.as_deref(),
-                        &args.scopes,
-                        &roots,
-                    )
-                    .map_err(|_| "MCP setup validation failed under the configured link policy")?
-                };
-                if !roots.is_empty() {
-                    value
-                        .as_object_mut()
-                        .expect("setup status object")
-                        .remove("link_roots");
-                }
+                let value = crate::setup_status::check_with_policy(
+                    &self.root,
+                    args.index.as_deref(),
+                    &args.scopes,
+                    &self.link_policy,
+                )?;
                 crate::metrics::setup_status(&value);
                 serde_json::to_string(&value).map_err(|e| e.to_string())
             }
@@ -1186,7 +1233,7 @@ pub(crate) fn run_context(
     project_context(
         &root,
         args,
-        &mut knowledge::Cache::persistent(cache_dir),
+        &mut knowledge::Cache::persistent(crate::knowledge::host_cache_dir(cache_dir)),
         false,
         None,
     )
@@ -1202,7 +1249,9 @@ pub fn run(root: &Path, scan: bool, cache_dir: Option<PathBuf>) -> Result<(), St
             link_policy: LinkPolicy::new(&root),
             root,
             gate: Arc::new(tokio::sync::Semaphore::new(1)),
-            cache: Arc::new(Mutex::new(knowledge::Cache::persistent(cache_dir))),
+            cache: Arc::new(Mutex::new(knowledge::Cache::persistent(
+                crate::knowledge::host_cache_dir(cache_dir),
+            ))),
             scan,
         };
         let service = server

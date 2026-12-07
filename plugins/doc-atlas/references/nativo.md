@@ -46,3 +46,9 @@ O catálogo opcional `_archive/index.md` com `archive_in_place: true` declara or
 ## Monitoramento
 
 Consulte [monitoramento local](monitoramento.md) para histórico de operações, cache, latência, estimativas de contexto e uso real em logs Codex selecionados. O CLI e MCP não modificam arquivos do projeto para registrar essas métricas.
+
+## Exportacao de artefatos e cache opt-in (beta.4)
+
+`validate --report-file <arquivo.json>` grava o relatorio JSON com o limite de achados solicitado (`--max-issues`) e imprime somente contagens. `catalog-inspect --rows --output-file <arquivo.json>` grava as linhas selecionadas e imprime somente contagens. Ambos exigem um caminho absoluto novo em diretorio privado existente fora de repositorios. Nao sobrescrevem arquivos; verifique `source_truncated` e `rows_omitted` antes de usar o resultado como completo. O codigo de saida da validacao continua refletindo os achados. Consulte `diagnostics --report ... --limit N` para inspecao paginada.
+
+Para consultas repetidas em processos distintos, o operador pode configurar `DOCATLAS_CACHE_DIR` para pasta privada absoluta fora dos repositorios; funciona com `context`, `mcp`, `find --indexed`, `impact` e `locate-symbols`. A opcao explicita `--cache-dir` prevalece. Cache em memoria continua sendo o padrao, sem gravacao automatica de derivados de documentos.

@@ -119,6 +119,47 @@ impl Entry {
                     if pos == end {
                         break;
                     }
+                    if lines[pos].chars().count() > CHUNK_CHARS {
+                        // A line can contain a large table cell or a long
+                        // paragraph. Index every bounded fragment, with overlap
+                        // to retain words crossing a boundary. Each fragment
+                        // retains the actual source line and is an excerpt.
+                        let mut tail = lines[pos];
+                        while !tail.is_empty() {
+                            if chunks.len() >= MAX_CHUNKS {
+                                incomplete = true;
+                                break;
+                            }
+                            const FRAGMENT_CHARS: usize = 720;
+                            const OVERLAP_CHARS: usize = 96;
+                            let (fragment, cut) = scope::clip(tail, FRAGMENT_CHARS);
+                            if !fragment.trim().is_empty() {
+                                chunks.push(Chunk {
+                                    first: pos + 1,
+                                    last: pos + 1,
+                                    anchor: anchor.clone(),
+                                    title: title.clone(),
+                                    text: fragment.to_owned(),
+                                    normalized: find::normalize(fragment),
+                                    clipped: true,
+                                });
+                            }
+                            if !cut {
+                                break;
+                            }
+                            let advance = tail
+                                .char_indices()
+                                .nth(FRAGMENT_CHARS - OVERLAP_CHARS)
+                                .map(|(byte, _)| byte)
+                                .unwrap_or(tail.len());
+                            tail = &tail[advance..];
+                        }
+                        pos += 1;
+                        if incomplete && chunks.len() >= MAX_CHUNKS {
+                            break;
+                        }
+                        continue;
+                    }
                     let first = pos;
                     let mut body = String::new();
                     let mut chars = 0;
@@ -362,6 +403,12 @@ pub struct RefreshStats {
     pub removed: usize,
     pub chunks: usize,
     pub graph_edges: usize,
+    pub scan_limited: bool,
+    pub incomplete_documents: usize,
+    pub clipped_documents: usize,
+    pub parse_problem_documents: usize,
+    pub graph_limited: bool,
+    pub read_problems: usize,
     pub refresh_ms: f64,
     pub persistent: bool,
     pub restored: usize,
@@ -547,6 +594,7 @@ impl Engine {
             .take(max_files.saturating_add(1))
         {
             if stats.files_scanned >= max_files {
+                stats.scan_limited = true;
                 incomplete = true;
                 break;
             }
@@ -560,6 +608,7 @@ impl Engine {
             stats.files_scanned += 1;
             stats.bytes_read = stats.bytes_read.saturating_add(text.len());
             if stats.bytes_read > MAX_BYTES {
+                stats.scan_limited = true;
                 incomplete = true;
                 break;
             }
@@ -575,6 +624,7 @@ impl Engine {
                 let entry = Entry::new(&path, &text, digest);
                 let count = entry.chunks.len() + entry.routes.len();
                 if chunks.saturating_add(count) > MAX_CHUNKS {
+                    stats.scan_limited = true;
                     incomplete = true;
                     break;
                 }
@@ -590,6 +640,7 @@ impl Engine {
                 count
             };
             if chunks.saturating_add(count) > MAX_CHUNKS {
+                stats.scan_limited = true;
                 incomplete = true;
                 break;
             }
@@ -597,7 +648,11 @@ impl Engine {
             if unchanged {
                 stats.reused += 1;
             }
-            incomplete |= self.entries[&path].incomplete;
+            let entry = &self.entries[&path];
+            stats.incomplete_documents += usize::from(entry.incomplete);
+            stats.clipped_documents += usize::from(entry.chunks.iter().any(|c| c.clipped));
+            stats.parse_problem_documents += usize::from(!entry.doc.problems.is_empty());
+            incomplete |= entry.incomplete;
             seen.insert(path);
         }
         let removed: Vec<_> = self
@@ -631,6 +686,8 @@ impl Engine {
         stats.chunks = chunks;
         stats.graph_edges = self.graph.edges.len();
         stats.refresh_ms = started.elapsed().as_secs_f64() * 1000.0;
+        stats.graph_limited = self.graph.incomplete;
+        stats.read_problems = problems.len();
         incomplete |= self.graph.incomplete || !problems.is_empty();
         problems.truncate(20);
         self.problems = problems;
@@ -1062,8 +1119,13 @@ impl Engine {
             result: find::FindResult {
                 groups,
                 files_read: self.stats.files_scanned,
-                incomplete: self.incomplete,
-                problem_count: self.problems.len(),
+                // Plain lexical retrieval does not depend on the relationship graph.
+                // A graph-only cap is relevant only when expanding related evidence.
+                incomplete: self.stats.scan_limited
+                    || self.stats.incomplete_documents > 0
+                    || self.stats.read_problems > 0
+                    || (related > 0 && self.stats.graph_limited),
+                problem_count: self.stats.read_problems,
                 problems: self.problems.iter().take(5).cloned().collect(),
             },
             index: self.stats.clone(),
@@ -1376,6 +1438,12 @@ impl Engine {
             source_analysis,
         })
     }
+}
+
+/// Explicit host opt-in only. Never infer a persistent cache from a project
+/// document or from model-supplied MCP arguments.
+pub(crate) fn host_cache_dir(explicit: Option<PathBuf>) -> Option<PathBuf> {
+    explicit.or_else(|| std::env::var_os("DOCATLAS_CACHE_DIR").map(PathBuf::from))
 }
 
 /// Single workspace/scope cache. Drop the entire index on a refresh failure

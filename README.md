@@ -4,7 +4,20 @@ Marketplace de plugins e skills para agentes de IA no Codex.
 
 | Plugin | Versão | Descrição |
 | --- | --- | --- |
-| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.8.0-beta.2 (pré-release) | Adoção documental, migração e inteligência local de projetos. |
+| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.8.0-beta.4 (pré-release) | Adoção documental, migração e inteligência local de projetos. |
+
+## Novidades da 0.8.0-beta.4
+
+- Metricas detalhadas de cobertura, compactacao de evidencias e motivos de limitacao, separadas de economia real de tokens.
+- Recuperacao de linhas extensas, deduplicacao no lote e orcamento adaptativo de contexto.
+- Exportacao de relatorios e catalogos para arquivos privados, com stdout resumido.
+- Cache persistente opt-in para CLI/MCP via `DOCATLAS_CACHE_DIR`, mantendo o padrao em memoria.
+
+## Novidades da 0.8.0-beta.3
+
+- Gerenciamento privado por projeto via `docatlas link-policy status|grant|revoke`, com autorização explícita para alterações.
+- Paridade opt-in com o MCP via `--use-link-policy`; diagnóstico `restricted_link` sem tornar os destinos pesquisáveis.
+- Setup assistido e seguro para links restritos. Consulte [política de links](plugins/doc-atlas/references/mcp.md#links-restritos-e-política-privada-por-projeto).
 
 ## Novidades da 0.8.0-beta.1
 
@@ -33,7 +46,9 @@ codex plugin marketplace upgrade filaupe-skills
 codex plugin add doc-atlas@filaupe-skills
 ```
 
-A branch marketplace é o canal de distribuição dos pacotes verificados. Se a origem antiga do marketplace aponta para main, migre uma vez o registro, pois o Codex recusa adicionar a mesma origem com outro ref. Consulte as notas da [pré-release](https://github.com/filaupe/Skills/releases) para saber quais plataformas foram efetivamente publicadas. A branch main contém o código-fonte e pode conter binários de uma versão anterior; compile antes de instalar uma candidata local. Os instaladores recusam binários com versão diferente do manifesto. Em um checkout local, use `codex plugin marketplace add .` no lugar do primeiro comando. O projeto suporta builds para Windows, Linux e macOS (x64/ARM64). Nas plataformas empacotadas, o CLI não exige Rust, Python, Node ou modelos de IA locais em tempo de uso.
+A branch marketplace é o canal de distribuição dos pacotes verificados. Se a origem antiga do marketplace aponta para main, migre uma vez o registro, pois o Codex recusa adicionar a mesma origem com outro ref. Consulte as notas da [pré-release](https://github.com/filaupe/Skills/releases) para saber quais plataformas foram efetivamente publicadas. A branch main contém o código-fonte e pode conter binários de uma versão anterior; os instaladores recusam binários com versão diferente do manifesto. O projeto suporta builds para Windows, Linux e macOS (x64/ARM64). Nas plataformas empacotadas, o CLI não exige Rust, Python, Node ou modelos de IA locais em tempo de uso.
+
+Para desenvolvimento, siga [AGENTS.md](AGENTS.md): execute os testes de código localmente, faça commit e push e confirme a publicação do pacote no repositório remoto antes de testar a instalação ou atualização do marketplace no Codex. Se precisar validar um candidato separado, use uma branch remota dedicada, sem instalar um segundo marketplace simultaneamente. Não crie marketplaces locais. Se a publicação falhar, mantenha a versão oficial instalada e reporte a pendência.
 
 Migração da origem antiga (somente para quem já adicionou filaupe-skills sem a ref marketplace):
 
@@ -51,14 +66,14 @@ Execute uma vez o script da instalação (ajuste a versão ao pacote instalado) 
 
 ```powershell
 $homeCodex = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
-$plugin = Join-Path $homeCodex 'plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.2'
+$plugin = Join-Path $homeCodex 'plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.4'
 & (Join-Path $plugin 'scripts/register-mcp.ps1')
 ```
 
 Linux/macOS:
 
 ```sh
-sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.2/scripts/register-mcp.sh"
+sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.4/scripts/register-mcp.sh"
 ```
 
 O registro é independente da instalação da skill. Não fixe o cwd na pasta do plugin. Abra uma nova sessão no projeto. Não há hooks ou mudanças no AGENTS global. Use `codex mcp remove docatlas` para remover o servidor. Consulte [MCP](plugins/doc-atlas/references/mcp.md) e [perfil compacto opcional](plugins/doc-atlas/references/ativacao.md).
@@ -115,7 +130,7 @@ O guia de adoção instala um protocolo obrigatório de primeira recuperação p
 
 Migração conduzida pelo agente com diagnóstico inicial, preparação em cópia isolada, validação e plano reversível. O protocolo no AGENTS.md pode ser instalado independentemente da conformidade documental. Catálogos de acervo opcionais permitem preservar originais históricos nos caminhos existentes. O núcleo Rust permanece somente leitura. Veja [transação](plugins/doc-atlas/references/transacao.md) e [estrutura](plugins/doc-atlas/references/estrutura.md).
 
-## Núcleo nativo 0.8.0-beta.2
+## Núcleo nativo 0.8.0-beta.4
 
 - Busca BM25 por seções (Tantivy), aliases, referências ao código, relações e cache incremental; persistência opcional fora do projeto, controlada pelo host.
 - `project_context` reúne recuperação documental, descoberta de símbolos, mapas de arquivos, análise de impacto, auditoria e leitura de seções. Ferramentas anteriores permanecem disponíveis.

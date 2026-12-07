@@ -505,7 +505,7 @@ fn setup_status_mcp_matches_cli_without_changes() {
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_docatlas"))
         .env("DOCATLAS_METRICS", "0")
-        .args(["setup-status", "--root"])
+        .args(["setup-status", "--use-link-policy", "--root"])
         .arg(&root)
         .output()
         .unwrap();

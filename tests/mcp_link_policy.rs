@@ -413,3 +413,166 @@ fn policy_rejects_checkout_location_and_reparse_points() {
         assert!(err && denied.contains("private plain file"), "{denied}");
     }
 }
+
+fn operator(config: &Path, root: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_docatlas"))
+        .env("DOCATLAS_METRICS", "0")
+        .env("LOCALAPPDATA", config)
+        .env("XDG_CONFIG_HOME", config)
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn successful(output: std::process::Output) -> Value {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn operator_cli_manages_private_policy_and_mcp_reloads_it() {
+    let temp = TempDir::new().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let root = base.join("project");
+    let other = base.join("other");
+    let config = base.join("new-profile");
+    fixture(&root);
+    fixture(&other);
+    fs::create_dir_all(root.join(".reports")).unwrap();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(
+        root.join(".reports/run.md"),
+        "# Generated\n\nPRIVATE-CONTENT",
+    )
+    .unwrap();
+    let mut session = Session::start(&config, &root);
+    let (err, body) = session.call("setup-status", json!({}));
+    assert!(!err, "{body}");
+    let initial: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(initial["restricted_link_count"], 1);
+    assert_eq!(initial["link_policy"], "absent");
+    assert_eq!(
+        successful(operator(&config, &root, &["link-policy", "status"]))["status"],
+        "absent"
+    );
+    assert!(!config.exists());
+    let missing_confirmation = operator(
+        &config,
+        &root,
+        &["link-policy", "grant", "--link-root", ".reports"],
+    );
+    assert!(!missing_confirmation.status.success());
+    let forbidden = operator(
+        &config,
+        &root,
+        &["link-policy", "grant", "--link-root", ".git", "--yes"],
+    );
+    assert!(!forbidden.status.success());
+    assert!(!config.exists());
+
+    let grant = ["link-policy", "grant", "--link-root", ".reports", "--yes"];
+    let granted = successful(operator(&config, &root, &grant));
+    assert_eq!(granted["status"], "active");
+    assert_eq!(granted["changed"], true);
+    assert_eq!(
+        successful(operator(&config, &root, &grant))["changed"],
+        false
+    );
+    let cli = successful(operator(
+        &config,
+        &root,
+        &["setup-status", "--use-link-policy"],
+    ));
+    let (err, body) = session.call("setup-status", json!({}));
+    assert!(!err, "{body}");
+    let mcp: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(mcp, cli);
+    assert_eq!(mcp["hub_status"], "valid");
+    assert_eq!(mcp["link_policy"], "active");
+    assert_eq!(mcp["restricted_link_count"], 0);
+    assert_eq!(
+        successful(operator(&config, &root, &["validate", "--use-link-policy"]))["error_count"],
+        0
+    );
+    let strict = operator(&config, &root, &["validate"]);
+    assert_eq!(strict.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&strict.stdout).unwrap()["error_counts"]["restricted_link"],
+        1
+    );
+    assert!(!operator(
+        &config,
+        &root,
+        &["validate", "--use-link-policy", "--link-root", ".reports"]
+    )
+    .status
+    .success());
+    assert_eq!(
+        successful(operator(&config, &other, &["link-policy", "status"]))["status"],
+        "absent"
+    );
+    let (err, body) = session.call(
+        "read_sections",
+        json!({"sections":[{"file":".reports/run.md"}]}),
+    );
+    assert!(err && !body.contains("PRIVATE-CONTENT"), "{body}");
+
+    // Missing targets inside a granted root remain errors, not "restricted".
+    fs::remove_file(root.join(".reports/run.md")).unwrap();
+    let (err, body) = session.call("audit_docs", json!({}));
+    assert!(!err && body.contains("broken_link=1"), "{body}");
+    let revoked = successful(operator(
+        &config,
+        &root,
+        &["link-policy", "revoke", "--link-root", ".reports", "--yes"],
+    ));
+    assert_eq!(revoked["status"], "absent");
+    assert_eq!(revoked["changed"], true);
+    assert_eq!(
+        successful(operator(
+            &config,
+            &root,
+            &["link-policy", "revoke", "--all", "--yes"]
+        ))["changed"],
+        false
+    );
+    let (err, body) = session.call("setup-status", json!({}));
+    assert!(!err, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["link_policy"],
+        "absent"
+    );
+}
+
+#[test]
+fn operator_preserves_malformed_policy_and_checkout() {
+    let temp = TempDir::new().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let root = base.join("project");
+    let config = base.join("profile");
+    fixture(&root);
+    fs::create_dir_all(root.join(".reports")).unwrap();
+    let grant = policy(&config, &root);
+    write_policy(&grant, "invalid JSON");
+    for args in [
+        vec!["link-policy", "grant", "--link-root", ".reports", "--yes"],
+        vec!["link-policy", "revoke", "--all", "--yes"],
+    ] {
+        assert!(!operator(&config, &root, &args).status.success());
+        assert_eq!(fs::read_to_string(&grant).unwrap(), "invalid JSON");
+    }
+    let checkout = root.join("local-config");
+    assert!(!operator(
+        &checkout,
+        &root,
+        &["link-policy", "grant", "--link-root", ".reports", "--yes"]
+    )
+    .status
+    .success());
+    assert!(!checkout.exists());
+}

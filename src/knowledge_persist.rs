@@ -12,7 +12,7 @@ use std::{
 };
 use tantivy::{schema::Schema, Index};
 
-const CACHE_FORMAT: u32 = 2;
+const CACHE_FORMAT: u32 = 3;
 const MAX_SNAPSHOT_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -81,7 +81,7 @@ fn private_directory(path: &Path) -> Result<(), String> {
 fn key(project: &Project) -> Result<String, String> {
     let value = serde_json::to_vec(project).map_err(err)?;
     let mut hash = Sha256::new();
-    hash.update(b"docatlas-cache-format-2\0");
+    hash.update(b"docatlas-cache-format-3\0");
     hash.update(value);
     Ok(format!("{:x}", hash.finalize()))
 }

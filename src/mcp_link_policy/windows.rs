@@ -4,7 +4,7 @@ use std::{
     fs::{File, OpenOptions},
     mem::{size_of, size_of_val},
     os::windows::{
-        ffi::OsStringExt,
+        ffi::{OsStrExt, OsStringExt},
         fs::OpenOptionsExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
@@ -25,6 +25,8 @@ unsafe extern "system" {
     fn GetFileInformationByHandleEx(handle: Ptr, class: u32, info: Ptr, size: u32) -> i32;
     fn GetFinalPathNameByHandleW(handle: Ptr, name: *mut u16, length: u32, flags: u32) -> u32;
     fn LocalFree(memory: Ptr) -> Ptr;
+    fn CreateDirectoryW(path: *const u16, attributes: *mut SecurityAttributes) -> i32;
+    fn GetLastError() -> u32;
 }
 
 #[link(name = "advapi32")]
@@ -45,6 +47,19 @@ unsafe extern "system" {
     fn GetAce(acl: Ptr, index: u32, ace: *mut Ptr) -> i32;
     fn EqualSid(left: Ptr, right: Ptr) -> i32;
     fn IsWellKnownSid(sid: Ptr, kind: u32) -> i32;
+    fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        text: *const u16,
+        revision: u32,
+        descriptor: *mut Ptr,
+        size: *mut u32,
+    ) -> i32;
+}
+
+#[repr(C)]
+struct SecurityAttributes {
+    length: u32,
+    descriptor: Ptr,
+    inherit_handle: i32,
 }
 
 #[repr(C)]
@@ -86,6 +101,38 @@ impl Drop for Descriptor {
         // GetSecurityInfo returns a descriptor allocated with LocalAlloc.
         unsafe { LocalFree(self.0.as_ptr()) };
     }
+}
+
+// Protected DACL: owner, SYSTEM and Administrators; children inherit it.
+pub(super) fn create_private_directory(path: &Path) -> Result<(), String> {
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let sddl: Vec<u16> = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut raw = null_mut();
+    // The descriptor is allocated by the Win32 API and freed by Descriptor.
+    unsafe {
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            1,
+            &mut raw,
+            null_mut(),
+        ) == 0
+        {
+            return Err(ERROR.into());
+        }
+        let descriptor = Descriptor(NonNull::new(raw).ok_or(ERROR)?);
+        let mut attributes = SecurityAttributes {
+            length: size_of::<SecurityAttributes>() as u32,
+            descriptor: descriptor.0.as_ptr(),
+            inherit_handle: 0,
+        };
+        if CreateDirectoryW(name.as_ptr(), &mut attributes) == 0 && GetLastError() != 183 {
+            return Err(ERROR.into());
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn restrict_policy_file_open(options: &mut OpenOptions) {

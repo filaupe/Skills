@@ -1,16 +1,73 @@
 //! Bounded, read-only inspection for agent-led setup. No migration logic,
-//! file writes, implicit discovery of external files, or automatic classification.
+//! implicit discovery of external files, or automatic classification. Explicit
+//! operator-selected artifact export is separate from read-only inspection.
 use crate::{markdown, scope, validate::Report};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     fs::{self, File},
-    io::Read,
-    path::Path,
+    io::{Read, Write},
+    path::{Component, Path},
 };
 
 const MAX_REPORT_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Write a caller-authorized report to a new file outside the checkout.
+/// Never overwrite an existing artifact or follow reparse points. The host
+/// must select a private directory; no directories or grants are inferred.
+pub fn export_json(root: &Path, path: &Path, value: &impl Serialize) -> Result<usize, String> {
+    if !path.is_absolute()
+        || path.file_name().is_none()
+        || path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        return Err("artifact requires an absolute, explicit file path".into());
+    }
+    let filename = scope::relative(Path::new(
+        path.file_name().ok_or("artifact filename required")?,
+    ))?;
+    if filename.components().count() != 1 {
+        return Err("artifact filename required".into());
+    }
+    let parent = path.parent().ok_or("artifact directory required")?;
+    for ancestor in parent.ancestors() {
+        let meta = fs::symlink_metadata(ancestor).map_err(|_| "artifact directory unavailable")?;
+        if !meta.is_dir() || scope::unsafe_metadata(&meta) {
+            return Err("artifact directory must be a plain directory without symlinks".into());
+        }
+        if fs::symlink_metadata(ancestor.join(".git")).is_ok() {
+            return Err("artifact must be outside Git worktrees".into());
+        }
+    }
+    let root = root
+        .canonicalize()
+        .map_err(|_| "project root unavailable")?;
+    let parent = parent
+        .canonicalize()
+        .map_err(|_| "artifact directory unavailable")?;
+    if scope::link_strip_prefix(&parent, &root).is_some() {
+        return Err("artifact must be outside the project".into());
+    }
+    let dest = parent.join(filename);
+    if fs::symlink_metadata(&dest).is_ok() {
+        return Err("artifact already exists; choose a new filename".into());
+    }
+    let bytes = serde_json::to_vec(value).map_err(|_| "unable to serialize artifact")?;
+    if bytes.len() as u64 > MAX_REPORT_BYTES {
+        return Err("artifact exceeds 32 MiB".into());
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(&parent)
+        .map_err(|_| "unable to create artifact in the authorized directory")?;
+    tmp.write_all(&bytes)
+        .and_then(|_| tmp.as_file().sync_all())
+        .map_err(|_| "unable to write artifact")?;
+    tmp.persist_noclobber(&dest)
+        .map_err(|_| "unable to publish new artifact")?;
+    crate::metrics::artifact_bytes(bytes.len());
+    Ok(bytes.len())
+}
 
 pub fn read_report(path: &Path) -> Result<Report, String> {
     let meta = fs::symlink_metadata(path).map_err(|e| format!("report: {e}"))?;
