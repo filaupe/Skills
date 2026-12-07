@@ -248,13 +248,18 @@ impl Validator {
         let metadata = match self.project.metadata(&target) {
             Ok(m) => m,
             Err(e) => {
-                self.issue(
-                    true,
-                    "broken_link",
-                    source,
-                    Some(link.line),
-                    format!("broken or unsafe link {}: {e}", link.target),
-                );
+                let restricted = !route
+                    && !self.is_catalog_link(source, link)
+                    && self.project.potentially_restricted_link(&target);
+                let (code, message) = if restricted {
+                    ("restricted_link", format!("link target not verified under the current policy: {}; operator authorization may be needed", link.target))
+                } else {
+                    (
+                        "broken_link",
+                        format!("broken or unsafe link {}: {e}", link.target),
+                    )
+                };
+                self.issue(true, code, source, Some(link.line), message);
                 return None;
             }
         };

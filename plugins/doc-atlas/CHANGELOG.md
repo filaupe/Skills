@@ -1,3 +1,14 @@
+# DocAtlas 0.8.0-beta.3
+
+- CLI `link-policy status/grant/revoke` administra consentimento privado por projeto, com confirmação explícita para mudanças.
+- `setup-status --use-link-policy` e `validate --use-link-policy` usam as raízes persistidas pelo operador; a validação padrão permanece estrita.
+- Diagnóstico `restricted_link` distingue destinos não verificados por restrição de escopo de links comprovadamente quebrados ou inseguros.
+- Setup orienta autorização granular e revalidação sem migração desnecessária; o MCP permanece somente leitura.
+
+# DocAtlas 0.8.0-beta.2
+
+- Validação de links ordinários fora do escopo com `--link-root` e políticas privadas por projeto no MCP; destinos autorizados não entram no índice nem ficam disponíveis para leitura.
+
 # DocAtlas 0.8.0-beta.1
 
 Pré-release para validação operacional.

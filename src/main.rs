@@ -78,11 +78,45 @@ impl ScopeArgs {
 }
 
 #[derive(Subcommand, Debug)]
+enum LinkPolicyCommand {
+    /// Inspect the private project-bound policy.
+    Status {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+    },
+    /// Explicitly authorize ordinary link validation, never content retrieval.
+    Grant {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        #[arg(long, required = true)]
+        link_root: Vec<String>,
+        #[arg(long, required = true)]
+        yes: bool,
+    },
+    /// Revoke individual exact entries or the entire project policy.
+    Revoke {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        #[arg(long, required_unless_present = "all", conflicts_with = "all")]
+        link_root: Vec<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long, required = true)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 enum Commands {
     /// Show historical local usage, latency, cache and estimated context reduction.
     Stats(metrics::StatsArgs),
     /// Estimate context reduction against full evidence-file reads.
     Gain(metrics::StatsArgs),
+    /// Manage private, project-bound MCP link-validation consent.
+    LinkPolicy {
+        #[command(subcommand)]
+        action: LinkPolicyCommand,
+    },
     /// Check DocAtlas adoption status without changing the project.
     SetupStatus {
         #[arg(long, default_value = ".")]
@@ -94,8 +128,11 @@ enum Commands {
         #[arg(long, value_name = "PATH")]
         scope: Vec<PathBuf>,
         /// Allow ordinary links to a relative directory or ALIAS=ABSOLUTE_DIR. Repeatable.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", conflicts_with = "use_link_policy")]
         link_root: Vec<String>,
+        /// Use the same saved private link policy as the MCP (strict by default).
+        #[arg(long)]
+        use_link_policy: bool,
     },
     /// Validate a documentation hub, index coverage, links, anchors and metadata.
     Validate {
@@ -104,8 +141,11 @@ enum Commands {
         #[arg(long, default_value = "docs/README.md")]
         index: PathBuf,
         /// Allow ordinary links to a relative directory or ALIAS=ABSOLUTE_DIR. Repeatable.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", conflicts_with = "use_link_policy")]
         link_root: Vec<String>,
+        /// Use the same saved private link policy as the MCP (strict by default).
+        #[arg(long)]
+        use_link_policy: bool,
         #[arg(long, default_value_t = 4000)]
         index_chars: usize,
         #[arg(long, default_value_t = 40)]
@@ -391,14 +431,55 @@ fn execute(cli: Cli) -> Result<u8, String> {
             }
             Ok(0)
         }
+        Commands::LinkPolicy { action } => {
+            let report = match action {
+                LinkPolicyCommand::Status { root } => {
+                    mcp_link_policy::LinkPolicy::for_workspace(&root)?.status()?
+                }
+                LinkPolicyCommand::Grant {
+                    root,
+                    link_root,
+                    yes,
+                } => {
+                    if !yes {
+                        return Err("explicit --yes required".into());
+                    }
+                    mcp_link_policy::LinkPolicy::for_workspace(&root)?
+                        .update(true, &link_root, false)?
+                }
+                LinkPolicyCommand::Revoke {
+                    root,
+                    link_root,
+                    all,
+                    yes,
+                } => {
+                    if !yes {
+                        return Err("explicit --yes required".into());
+                    }
+                    mcp_link_policy::LinkPolicy::for_workspace(&root)?
+                        .update(false, &link_root, all)?
+                }
+            };
+            emit(&report, pretty)?;
+            Ok(0)
+        }
         Commands::SetupStatus {
             root,
             index,
             scope,
             link_root,
+            use_link_policy,
         } => {
-            let report =
-                setup_status::check_with_link_roots(&root, index.as_deref(), &scope, &link_root)?;
+            let report = if use_link_policy {
+                setup_status::check_with_policy(
+                    &root,
+                    index.as_deref(),
+                    &scope,
+                    &mcp_link_policy::LinkPolicy::for_workspace(&root)?,
+                )?
+            } else {
+                setup_status::check_with_link_roots(&root, index.as_deref(), &scope, &link_root)?
+            };
             metrics::setup_status(&report);
             emit(&report, pretty)?;
             Ok(0)
@@ -407,6 +488,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             scope,
             index,
             link_root,
+            use_link_policy,
             index_chars,
             index_entries,
             doc_chars,
@@ -424,6 +506,11 @@ fn execute(cli: Cli) -> Result<u8, String> {
             bounded(doc_chars, 10_000_000, "doc-chars")?;
             bounded(max_issues, 10_000, "max-issues")?;
             let project = scope.project(hub.parent().unwrap_or(Path::new("")))?;
+            let link_root = if use_link_policy {
+                mcp_link_policy::LinkPolicy::for_workspace(&scope.root)?.load()?
+            } else {
+                link_root
+            };
             let link_roots = scope::LinkRoots::new(&project, &scope.root, &link_root)?;
             let limits = validate::Limits {
                 index_chars,

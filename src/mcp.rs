@@ -36,7 +36,7 @@ struct Atlas {
 
 // The workspace root is host-selected, not provided by the model. Refuse broad
 // roots and application/cache directories. This is not an OS sandbox.
-fn workspace(root: &Path) -> Result<PathBuf, String> {
+pub(crate) fn workspace(root: &Path) -> Result<PathBuf, String> {
     let root = root
         .canonicalize()
         .map_err(|e| format!("invalid workspace: {e}"))?;
@@ -1023,28 +1023,12 @@ impl Atlas {
                 if args.scopes.len() > 8 {
                     return Err("at most 8 documentation scopes".into());
                 }
-                let roots = self.link_policy.load()?;
-                let mut value = if roots.is_empty() {
-                    crate::setup_status::check_scoped(
-                        &self.root,
-                        args.index.as_deref(),
-                        &args.scopes,
-                    )?
-                } else {
-                    crate::setup_status::check_with_link_roots(
-                        &self.root,
-                        args.index.as_deref(),
-                        &args.scopes,
-                        &roots,
-                    )
-                    .map_err(|_| "MCP setup validation failed under the configured link policy")?
-                };
-                if !roots.is_empty() {
-                    value
-                        .as_object_mut()
-                        .expect("setup status object")
-                        .remove("link_roots");
-                }
+                let value = crate::setup_status::check_with_policy(
+                    &self.root,
+                    args.index.as_deref(),
+                    &args.scopes,
+                    &self.link_policy,
+                )?;
                 crate::metrics::setup_status(&value);
                 serde_json::to_string(&value).map_err(|e| e.to_string())
             }

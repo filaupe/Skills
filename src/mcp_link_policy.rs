@@ -1,10 +1,10 @@
 use crate::scope;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     env,
     fs::{self, File, Metadata, OpenOptions},
-    io::{ErrorKind, Read},
+    io::{ErrorKind, Read, Write},
     path::{Component, Path, PathBuf},
 };
 
@@ -21,7 +21,7 @@ pub(crate) struct LinkPolicy {
     root: PathBuf,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Consent {
     schema: u32,
@@ -37,6 +37,135 @@ impl LinkPolicy {
         }
     }
 
+    fn binding(&self) -> Result<String, String> {
+        let root = self
+            .root
+            .to_str()
+            .ok_or("invalid MCP link policy workspace binding")?;
+        Ok(format!("{:x}", Sha256::digest(root.as_bytes())))
+    }
+
+    pub(crate) fn for_workspace(root: &Path) -> Result<Self, String> {
+        Ok(Self::new(&crate::mcp::workspace(root)?))
+    }
+
+    fn validated(&self, values: &[String]) -> Result<(), String> {
+        let project = scope::Project::new(&self.root, &[], &[])?;
+        scope::LinkRoots::new(&project, &self.root, values).map_err(|_| INVALID_ROOTS)?;
+        Ok(())
+    }
+
+    pub(crate) fn status(&self) -> Result<serde_json::Value, String> {
+        let values = self.load()?;
+        self.validated(&values)?;
+        Ok(serde_json::json!({
+            "status": if values.is_empty() { "absent" } else { "active" },
+            "link_roots": values
+        }))
+    }
+
+    // Only the explicitly invoked operator CLI writes consent. The MCP never
+    // calls this function. Serialize competing CLI updates and replace the
+    // policy atomically so readers see either the old or the complete new file.
+    pub(crate) fn update(
+        &self,
+        grant: bool,
+        requested: &[String],
+        all: bool,
+    ) -> Result<serde_json::Value, String> {
+        let dir = self
+            .directory
+            .as_ref()
+            .ok_or("MCP link policy configuration directory unavailable")?;
+        let binding = self.binding()?;
+        if !all && requested.is_empty() {
+            return Err("specify at least one --link-root".into());
+        }
+        if grant {
+            validate_values(requested)?;
+            self.validated(requested)?;
+        }
+        // Revoking a nonexistent policy is a no-op, without creating anything.
+        if !grant && self.load()?.is_empty() {
+            return Ok(serde_json::json!({"status":"absent","link_roots":[],"changed":false}));
+        }
+        ensure_directory(dir, &self.root)?;
+        let info = plain_directory(dir)?.ok_or("unavailable MCP link policy directory")?;
+        #[cfg(windows)]
+        let (_directory, canonical_dir) = windows::open_directory(dir)?;
+        #[cfg(unix)]
+        let canonical_dir = {
+            if !private_unix(&info, true) {
+                return Err(
+                    "MCP link policy requires a private directory outside the checkout".into(),
+                );
+            }
+            dir.canonicalize()
+                .map_err(|_| "unavailable MCP link policy directory")?
+        };
+        #[cfg(not(any(windows, unix)))]
+        return Err("MCP link policy cannot safely write on this platform".into());
+        let _ = info;
+        if inside_checkout(&canonical_dir, &self.root) {
+            return Err("MCP link policy requires a private directory outside the checkout".into());
+        }
+        let lock_path = canonical_dir.join(format!("{binding}.lock"));
+        let lock = operator_lock(&lock_path)?;
+        fs2::FileExt::try_lock_exclusive(&lock)
+            .map_err(|_| "MCP link policy update already in progress")?;
+        let old = self.load()?;
+        let mut values = old.clone();
+        if grant {
+            for value in requested {
+                if !values.contains(value) {
+                    values.push(value.clone());
+                }
+            }
+            values.sort();
+            validate_values(&values)?;
+            self.validated(&values)?;
+        } else if all {
+            values.clear();
+        } else {
+            values.retain(|v| !requested.contains(v));
+        }
+        let changed = old != values;
+        if changed {
+            let path = canonical_dir.join(format!("{binding}.json"));
+            if values.is_empty() {
+                fs::remove_file(&path).map_err(|_| "unable to revoke MCP link policy")?;
+            } else {
+                let consent = Consent {
+                    schema: 1,
+                    root_sha256: binding,
+                    link_roots: values.clone(),
+                };
+                let bytes = serde_json::to_vec_pretty(&consent)
+                    .map_err(|_| "unable to serialize MCP link policy")?;
+                if bytes.len() as u64 > MAX_BYTES {
+                    return Err("MCP link policy file exceeds 32 KiB".into());
+                }
+                let mut tmp = tempfile::NamedTempFile::new_in(&canonical_dir)
+                    .map_err(|_| "unable to create private MCP link policy file")?;
+                check_file(
+                    &tmp.as_file()
+                        .metadata()
+                        .map_err(|_| "unavailable MCP link policy file")?,
+                )?;
+                #[cfg(windows)]
+                windows::check_file(tmp.as_file(), tmp.path())?;
+                tmp.write_all(&bytes)
+                    .and_then(|_| tmp.as_file().sync_all())
+                    .map_err(|_| "unable to write MCP link policy file")?;
+                tmp.persist(&path)
+                    .map_err(|_| "unable to replace MCP link policy file")?;
+            }
+        }
+        Ok(
+            serde_json::json!({"status":if values.is_empty() {"absent"} else {"active"}, "link_roots":values,"changed":changed}),
+        )
+    }
+
     pub(crate) fn load(&self) -> Result<Vec<String>, String> {
         let Some(dir) = &self.directory else {
             return Ok(Vec::new());
@@ -44,11 +173,7 @@ impl LinkPolicy {
         let Some(_directory_metadata) = plain_directory(dir)? else {
             return Ok(Vec::new());
         };
-        let root = self
-            .root
-            .to_str()
-            .ok_or("invalid MCP link policy workspace binding")?;
-        let binding = format!("{:x}", Sha256::digest(root.as_bytes()));
+        let binding = self.binding()?;
         let path = dir.join(format!("{binding}.json"));
         let Some(before) = metadata(&path)? else {
             return Ok(Vec::new());
@@ -86,15 +211,77 @@ impl LinkPolicy {
         if consent.root_sha256 != binding {
             return Err("MCP link policy workspace binding does not match".into());
         }
-        if !(1..=MAX_ROOTS).contains(&consent.link_roots.len())
-            || consent.link_roots.iter().any(|root| {
-                root.is_empty() || root.len() > 4096 || root.chars().any(char::is_control)
-            })
-        {
-            return Err(INVALID_ROOTS.into());
-        }
+        validate_values(&consent.link_roots)?;
         Ok(consent.link_roots)
     }
+}
+
+fn validate_values(values: &[String]) -> Result<(), String> {
+    if !(1..=MAX_ROOTS).contains(&values.len())
+        || values
+            .iter()
+            .any(|root| root.is_empty() || root.len() > 4096 || root.chars().any(char::is_control))
+    {
+        return Err(INVALID_ROOTS.into());
+    }
+    Ok(())
+}
+
+// Create missing components only, never change existing ownership or permissions.
+fn ensure_directory(path: &Path, root: &Path) -> Result<(), String> {
+    if plain_directory(path)?.is_some() {
+        let canonical = path
+            .canonicalize()
+            .map_err(|_| "unavailable MCP link policy directory")?;
+        if inside_checkout(&canonical, root) {
+            return Err("MCP link policy requires a private directory outside the checkout".into());
+        }
+        return Ok(());
+    }
+    let parent = path.parent().ok_or("invalid MCP link policy directory")?;
+    ensure_directory(parent, root)?;
+    #[cfg(windows)]
+    windows::create_private_directory(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        match fs::DirBuilder::new().mode(0o700).create(path) {
+            Ok(()) => (),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+            Err(_) => return Err("unable to create private MCP link policy directory".into()),
+        }
+    }
+    if plain_directory(path)?.is_none() {
+        return Err("unavailable MCP link policy directory".into());
+    }
+    Ok(())
+}
+
+fn operator_lock(path: &Path) -> Result<File, String> {
+    if let Some(before) = metadata(path)? {
+        check_file(&before)?;
+        return open_policy_file(path, &before);
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(windows)]
+    windows::restrict_policy_file_open(&mut options);
+    let file = options
+        .open(path)
+        .map_err(|_| "unable to acquire private MCP link policy lock")?;
+    check_file(
+        &file
+            .metadata()
+            .map_err(|_| "unavailable MCP link policy lock")?,
+    )?;
+    #[cfg(windows)]
+    windows::check_file(&file, path)?;
+    Ok(file)
 }
 
 fn config_home() -> Option<PathBuf> {

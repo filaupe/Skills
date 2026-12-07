@@ -453,6 +453,16 @@ impl Project {
         blocked(path) || self.excludes.iter().any(|p| path.starts_with(p))
     }
 
+    // Report a policy restriction without probing a blocked target. Never
+    // suggest granting explicit exclusions, secret paths or catalog routes.
+    pub(crate) fn potentially_restricted_link(&self, path: &Path) -> bool {
+        blocked(path)
+            && !excluded_link_path(self, path)
+            && !path
+                .components()
+                .any(|p| sensitive_component(&p.as_os_str().to_string_lossy()))
+    }
+
     pub fn metadata(&self, path: &Path) -> Result<Metadata, String> {
         let path = relative(path)?;
         if self.is_excluded(&path) {
