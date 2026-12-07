@@ -1,4 +1,4 @@
-# Índice e grafo documental (0.8.0-beta.1)
+# Índice e grafo documental (0.8.0-beta.4)
 
 O mecanismo indexado usa Tantivy/BM25 por trechos de seções Markdown, com pesos para títulos, caminhos, metadados e rotas de catálogos. A busca continua lexical: não usa embeddings, serviços externos ou inferências automáticas sobre código.
 

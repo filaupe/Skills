@@ -1,3 +1,11 @@
+# DocAtlas 0.8.0-beta.4
+
+- `gain` e `stats`: cobertura comparavel explicita, compactacao de evidencias selecionadas separada da economia estrita, motivos de limitacao, reuso/restauracao por superficie, itens duplicados e bytes exportados localmente. Historico SQLite anterior permanece legivel.
+- `project_context`: deduplicacao de itens identicos no lote, orcamento adaptativo para varios grupos e diagnostico de recuperacao incompleta. Linhas longas sao indexadas integralmente em fragmentos sobrepostos com referencias de linha.
+- `validate --report-file` e `catalog-inspect --output-file`: gravam resultados completos em arquivos novos explicitamente selecionados, fora do checkout, e retornam somente resumo ao agente.
+- `DOCATLAS_CACHE_DIR` permite que o operador habilite persistencia compartilhada entre CLI e MCP, com isolamento de projeto/escopo, verificacao por hash e fallback seguro. O padrao continua em memoria.
+- Nenhuma alteracao de schema documental ou publicacao de dados de projetos reais.
+
 # DocAtlas 0.8.0-beta.3
 
 - CLI `link-policy status/grant/revoke` administra consentimento privado por projeto, com confirmação explícita para mudanças.

@@ -12,6 +12,29 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+// These are fixed numeric flags, never prompts, paths or diagnostic text.
+const INCOMPLETE: u64 = 1;
+const OUTPUT_LIMIT: u64 = 2;
+const PARTIAL_MATCH: u64 = 4;
+const UNAVAILABLE: u64 = 8;
+const EXCERPT: u64 = 16;
+const NO_BASELINE: u64 = 32;
+const CACHE_FALLBACK: u64 = 64;
+const PERSISTENT_CACHE: u64 = 128;
+const SCAN_LIMIT: u64 = 256;
+const DOCUMENT_LIMIT: u64 = 512;
+const GRAPH_LIMIT: u64 = 1024;
+const READ_PROBLEM: u64 = 2048;
+
+const DETAIL_COLUMNS: &[(&str, &str)] = &[
+    ("detail_flags", "INTEGER"),
+    ("selected_evidence_bytes", "INTEGER"),
+    ("docs_restored", "INTEGER"),
+    ("source_restored", "INTEGER"),
+    ("deduplicated_items", "INTEGER"),
+    ("artifact_bytes", "INTEGER"),
+];
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value BLOB NOT NULL);
 INSERT OR IGNORE INTO metadata VALUES ('salt', randomblob(32));
@@ -25,7 +48,10 @@ CREATE TABLE IF NOT EXISTS operations (
     ast_reused INTEGER NOT NULL, ast_parsed INTEGER NOT NULL,
     groups INTEGER NOT NULL, empty_groups INTEGER NOT NULL, limited INTEGER NOT NULL,
     refined INTEGER NOT NULL, unchanged_setup INTEGER NOT NULL,
-    fingerprint TEXT NOT NULL, repeated INTEGER NOT NULL
+    fingerprint TEXT NOT NULL, repeated INTEGER NOT NULL,
+    detail_flags INTEGER, selected_evidence_bytes INTEGER,
+    docs_restored INTEGER, source_restored INTEGER,
+    deduplicated_items INTEGER, artifact_bytes INTEGER
 );
 CREATE INDEX IF NOT EXISTS operations_ts ON operations(ts);
 CREATE INDEX IF NOT EXISTS operations_project_ts ON operations(project,ts);
@@ -171,10 +197,39 @@ fn connection(path: &Path, writable: bool) -> Result<Connection, String> {
         return Err("unsupported DocAtlas metrics database".into());
     }
     if writable {
+        // Additive schema evolution: older releases still insert/read the
+        // original named columns. Old rows remain NULL (unknown), not zero.
+        if detail_columns(&c)?.len() != DETAIL_COLUMNS.len() {
+            c.execute_batch("BEGIN IMMEDIATE;")
+                .map_err(|e| e.to_string())?;
+            let present = detail_columns(&c)?;
+            for (name, ty) in DETAIL_COLUMNS {
+                if !present.contains(*name) {
+                    c.execute_batch(&format!("ALTER TABLE operations ADD COLUMN {name} {ty};"))
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            c.execute_batch("COMMIT;").map_err(|e| e.to_string())?;
+        }
         c.execute_batch("PRAGMA synchronous=NORMAL;")
             .map_err(|e| e.to_string())?;
     }
     Ok(c)
+}
+fn detail_columns(c: &Connection) -> Result<BTreeSet<String>, String> {
+    let mut stmt = c
+        .prepare("PRAGMA table_info(operations)")
+        .map_err(|e| e.to_string())?;
+    let names = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<BTreeSet<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(DETAIL_COLUMNS
+        .iter()
+        .filter(|(name, _)| names.contains(*name))
+        .map(|(name, _)| (*name).to_owned())
+        .collect())
 }
 fn debug_failure(error: &str) {
     if env::var("DOCATLAS_METRICS_DEBUG").as_deref() == Ok("1") {
@@ -214,6 +269,11 @@ struct Sample {
     limited: bool,
     refined: bool,
     unchanged_setup: bool,
+    detail_flags: u64,
+    docs_restored: u64,
+    source_restored: u64,
+    deduplicated_items: u64,
+    artifact_bytes: u64,
 }
 struct Active {
     root: PathBuf,
@@ -236,9 +296,39 @@ pub fn group(empty: bool) {
         s.empty_groups += u64::from(empty);
     });
 }
-pub fn limited(value: bool) {
-    update(|s| s.limited |= value);
+fn flag(bit: u64, value: bool, limits_comparison: bool) {
+    if value {
+        update(|s| {
+            s.detail_flags |= bit;
+            s.limited |= limits_comparison;
+        });
+    }
 }
+pub fn limited(value: bool) {
+    flag(INCOMPLETE, value, true);
+}
+pub fn output_limited(value: bool) {
+    flag(OUTPUT_LIMIT, value, true);
+}
+pub fn partial_match(value: bool) {
+    flag(PARTIAL_MATCH, value, true);
+}
+pub fn unavailable(value: bool) {
+    flag(UNAVAILABLE, value, true);
+}
+pub fn excerpt_limited(value: bool) {
+    flag(EXCERPT, value, false);
+}
+pub fn no_baseline() {
+    flag(NO_BASELINE, true, false);
+}
+pub fn deduplicated(n: usize) {
+    update(|s| s.deduplicated_items += n as u64);
+}
+pub fn artifact_bytes(n: usize) {
+    update(|s| s.artifact_bytes += n as u64);
+}
+
 pub fn refinement(value: bool) {
     update(|s| s.refined |= value);
 }
@@ -266,7 +356,7 @@ pub fn evidence(path: &str) {
         let Ok(meta) = fs::symlink_metadata(&file) else {
             return;
         };
-        if meta.is_file() && !meta.file_type().is_symlink() {
+        if meta.is_file() && !crate::scope::unsafe_metadata(&meta) {
             active.sample.evidence.insert(relative, meta.len());
         }
     });
@@ -276,7 +366,14 @@ pub fn docs_index(s: &crate::knowledge::RefreshStats) {
         o.docs_reused += s.reused as u64;
         o.docs_changed += s.changed as u64;
         o.docs_removed += s.removed as u64;
+        o.docs_restored += s.restored as u64;
     });
+    flag(PERSISTENT_CACHE, s.persistent, false);
+    flag(CACHE_FALLBACK, s.cache_note.is_some(), false);
+    flag(SCAN_LIMIT, s.scan_limited, false);
+    flag(DOCUMENT_LIMIT, s.incomplete_documents > 0, false);
+    flag(GRAPH_LIMIT, s.graph_limited, false);
+    flag(READ_PROBLEM, s.read_problems > 0, false);
 }
 pub fn source_index(s: &crate::code::IndexStats) {
     update(|o| {
@@ -285,14 +382,25 @@ pub fn source_index(s: &crate::code::IndexStats) {
         o.source_removed += s.removed as u64;
         o.ast_reused += s.reused_asts as u64;
         o.ast_parsed += s.parsed as u64;
+        o.source_restored += s.restored as u64;
     });
+    flag(PERSISTENT_CACHE, s.persistent, false);
+    flag(CACHE_FALLBACK, s.cache_note.is_some(), false);
 }
 pub fn find_result(result: &crate::find::FindResult) {
     limited(result.incomplete);
     for g in &result.groups {
         group(g.hits.is_empty());
         for h in &g.hits {
-            evidence(&h.path);
+            excerpt_limited(h.truncated);
+            partial_match(
+                h.match_note
+                    .as_ref()
+                    .is_some_and(|n| n.starts_with("partial")),
+            );
+            if !h.text.is_empty() {
+                evidence(&h.path);
+            }
         }
     }
 }
@@ -301,6 +409,7 @@ pub fn locate_result(result: &crate::code::LocateReport) {
     limited(result.incomplete);
     for g in &result.groups {
         group(g.hits.is_empty());
+        partial_match(g.qualification_missing || g.ambiguous);
         for h in &g.hits {
             evidence(&h.path);
         }
@@ -374,16 +483,19 @@ fn record(
     let project = project_id(&salt, root);
     let fingerprint = digest(&salt, b"request-v1", fingerprint);
     let ts = now();
-    let evidence_bytes: Option<u64> =
-        (!s.evidence.is_empty() && ok && !s.limited && s.empty_groups == 0 && s.response_bytes > 0)
+    let selected_evidence_bytes: Option<u64> =
+        (!s.evidence.is_empty() && ok && s.response_bytes > 0 && s.detail_flags & NO_BASELINE == 0)
             .then(|| s.evidence.values().copied().sum());
+    let evidence_bytes = selected_evidence_bytes.filter(|_| !s.limited && s.empty_groups == 0);
     // Repetition is exact request equality in this project within 24h, not semantic redundancy.
     c.execute("INSERT INTO operations(ts,project,surface,operation,version,ok,elapsed_us,response_bytes,evidence_bytes,evidence_files,
-        docs_reused,docs_changed,docs_removed,source_reused,source_changed,source_removed,ast_reused,ast_parsed,groups,empty_groups,limited,refined,unchanged_setup,fingerprint,repeated)
+        docs_reused,docs_changed,docs_removed,source_reused,source_changed,source_removed,ast_reused,ast_parsed,groups,empty_groups,limited,refined,unchanged_setup,fingerprint,repeated,
+        detail_flags,selected_evidence_bytes,docs_restored,source_restored,deduplicated_items,artifact_bytes)
         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,
-        EXISTS(SELECT 1 FROM operations WHERE project=?2 AND operation=?4 AND fingerprint=?24 AND ts>=?25))",
+        EXISTS(SELECT 1 FROM operations WHERE project=?2 AND operation=?4 AND fingerprint=?24 AND ts>=?25),?26,?27,?28,?29,?30,?31)",
         params![ts,project,surface,operation,env!("CARGO_PKG_VERSION"),ok,elapsed,s.response_bytes,evidence_bytes,s.evidence.len(),
-        s.docs_reused,s.docs_changed,s.docs_removed,s.source_reused,s.source_changed,s.source_removed,s.ast_reused,s.ast_parsed,s.groups,s.empty_groups,s.limited,s.refined,s.unchanged_setup,fingerprint,ts.saturating_sub(86400)])
+        s.docs_reused,s.docs_changed,s.docs_removed,s.source_reused,s.source_changed,s.source_removed,s.ast_reused,s.ast_parsed,s.groups,s.empty_groups,s.limited,s.refined,s.unchanged_setup,fingerprint,ts.saturating_sub(86400),
+        s.detail_flags,selected_evidence_bytes,s.docs_restored,s.source_restored,s.deduplicated_items,s.artifact_bytes])
         .map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -433,6 +545,16 @@ struct Totals {
     exact_repeats_24h: u64,
     mcp_calls: u64,
     cli_calls: u64,
+    detailed_calls: u64,
+    selected_evidence_calls: u64,
+    selected_evidence_bytes: u64,
+    selected_response_bytes: u64,
+    incomplete_selected_calls: u64,
+    limit_reasons: BTreeMap<&'static str, u64>,
+    docs_restored: u64,
+    source_restored: u64,
+    deduplicated_items: u64,
+    artifact_bytes: u64,
     #[serde(skip)]
     durations: Vec<u64>,
 }
@@ -451,6 +573,8 @@ struct Summary {
     docs_reuse_percent: Option<f64>,
     source_reuse_percent: Option<f64>,
     ast_reuse_percent: Option<f64>,
+    comparable_coverage_percent: Option<f64>,
+    selected_evidence_compression_percent: Option<f64>,
 }
 fn ratio(n: u64, d: u64) -> Option<f64> {
     (d != 0).then(|| 100.0 * n as f64 / d as f64)
@@ -485,6 +609,44 @@ impl Totals {
         self.refined_calls += r.get::<_, u64>(18)?;
         self.setup_up_to_date += r.get::<_, u64>(19)?;
         self.exact_repeats_24h += r.get::<_, u64>(20)?;
+        if let Some(flags) = r.get::<_, Option<u64>>(22)? {
+            self.detailed_calls += 1;
+            for (bit, label) in [
+                (INCOMPLETE, "incomplete_search"),
+                (OUTPUT_LIMIT, "output_budget"),
+                (PARTIAL_MATCH, "partial_match"),
+                (UNAVAILABLE, "unavailable_group"),
+                (EXCERPT, "bounded_excerpt"),
+                (NO_BASELINE, "mixed_or_no_baseline"),
+                (CACHE_FALLBACK, "cache_fallback"),
+                (PERSISTENT_CACHE, "persistent_cache"),
+                (SCAN_LIMIT, "scan_budget"),
+                (DOCUMENT_LIMIT, "incomplete_document"),
+                (GRAPH_LIMIT, "graph_budget"),
+                (READ_PROBLEM, "read_problem"),
+            ] {
+                if flags & bit != 0 {
+                    *self.limit_reasons.entry(label).or_default() += 1;
+                }
+            }
+        }
+        if let Some(full) = r.get::<_, Option<u64>>(23)? {
+            self.selected_evidence_calls += 1;
+            self.selected_evidence_bytes += full;
+            self.selected_response_bytes += response;
+            if r.get::<_, Option<u64>>(5)?.is_none() {
+                self.incomplete_selected_calls += 1;
+            }
+        } else if let Some(full) = r.get::<_, Option<u64>>(5)? {
+            // A historical strict sample is also valid selected evidence.
+            self.selected_evidence_calls += 1;
+            self.selected_evidence_bytes += full;
+            self.selected_response_bytes += response;
+        }
+        self.docs_restored += r.get::<_, Option<u64>>(24)?.unwrap_or(0);
+        self.source_restored += r.get::<_, Option<u64>>(25)?.unwrap_or(0);
+        self.deduplicated_items += r.get::<_, Option<u64>>(26)?.unwrap_or(0);
+        self.artifact_bytes += r.get::<_, Option<u64>>(27)?.unwrap_or(0);
         if r.get::<_, String>(1)? == "mcp" {
             self.mcp_calls += 1;
         } else {
@@ -516,6 +678,12 @@ impl Totals {
                 self.source_reused + self.source_changed,
             ),
             ast_reuse_percent: ratio(self.ast_reused, self.ast_reused + self.ast_parsed),
+            comparable_coverage_percent: ratio(self.comparable_calls, self.calls),
+            selected_evidence_compression_percent: (self.selected_evidence_bytes > 0).then(|| {
+                100.0
+                    * (1.0
+                        - self.selected_response_bytes as f64 / self.selected_evidence_bytes as f64)
+            }),
             totals: self,
         }
     }
@@ -530,6 +698,7 @@ pub struct Report {
     projects: usize,
     total: Summary,
     by_operation: BTreeMap<String, Summary>,
+    by_surface: BTreeMap<String, Summary>,
     codex: Option<crate::codex_usage::Report>,
     methodology: &'static str,
 }
@@ -541,6 +710,7 @@ pub fn report(args: &StatsArgs) -> Result<Report, String> {
     };
     let mut total = Totals::default();
     let mut groups: BTreeMap<String, Totals> = BTreeMap::new();
+    let mut surfaces: BTreeMap<String, Totals> = BTreeMap::new();
     let mut projects = BTreeSet::new();
     let path = storage_path(root.as_deref(), false)?;
     let database_present = path.is_some();
@@ -553,9 +723,22 @@ pub fn report(args: &StatsArgs) -> Result<Report, String> {
         let since = args
             .days
             .map_or(0, |d| now().saturating_sub(u64::from(d) * 86400));
-        let mut stmt = c.prepare("SELECT operation,surface,ok,elapsed_us,response_bytes,evidence_bytes,evidence_files,
-            docs_reused,docs_changed,docs_removed,source_reused,source_changed,source_removed,ast_reused,ast_parsed,groups,empty_groups,limited,refined,unchanged_setup,repeated,project
-            FROM operations WHERE ts>=?1 AND (?2 IS NULL OR project=?2)").map_err(|e| e.to_string())?;
+        let present = detail_columns(&c)?;
+        let fields = DETAIL_COLUMNS
+            .iter()
+            .map(|(name, _)| {
+                if present.contains(*name) {
+                    (*name).to_owned()
+                } else {
+                    "NULL".to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!("SELECT operation,surface,ok,elapsed_us,response_bytes,evidence_bytes,evidence_files,
+            docs_reused,docs_changed,docs_removed,source_reused,source_changed,source_removed,ast_reused,ast_parsed,groups,empty_groups,limited,refined,unchanged_setup,repeated,project,{fields}
+            FROM operations WHERE ts>=?1 AND (?2 IS NULL OR project=?2)");
+        let mut stmt = c.prepare(&sql).map_err(|e| e.to_string())?;
         let mut rows = stmt
             .query(params![since, filter])
             .map_err(|e| e.to_string())?;
@@ -563,6 +746,12 @@ pub fn report(args: &StatsArgs) -> Result<Report, String> {
             let operation: String = r.get(0).map_err(|e| e.to_string())?;
             projects.insert(r.get::<_, String>(21).map_err(|e| e.to_string())?);
             total.add(r).map_err(|e| e.to_string())?;
+            let surface: String = r.get(1).map_err(|e| e.to_string())?;
+            surfaces
+                .entry(surface)
+                .or_default()
+                .add(r)
+                .map_err(|e| e.to_string())?;
             groups
                 .entry(operation)
                 .or_default()
@@ -576,8 +765,9 @@ pub fn report(args: &StatsArgs) -> Result<Report, String> {
         Some(crate::codex_usage::analyze(&args.codex_log, args.eligible)?)
     };
     Ok(Report { schema: 1, collection_enabled: enabled(), database_present, scope: if args.project { "project" } else { "global" }, days: args.days,
-        projects: projects.len(), total: total.summary(), by_operation: groups.into_iter().map(|(k,v)| (k,v.summary())).collect(), codex,
-        methodology: "Local measurements. Estimated context tokens = UTF-8 bytes / 4; comparison is full files selected as evidence vs response, not actual tokens saved, not a counterfactual agent benchmark. Setup, audit and graph-only operations have no baseline. Codex log usage is separate and not attributable to DocAtlas." })
+        projects: projects.len(), total: total.summary(), by_operation: groups.into_iter().map(|(k,v)| (k,v.summary())).collect(),
+        by_surface: surfaces.into_iter().map(|(k,v)| (k,v.summary())).collect(), codex,
+        methodology: "Local measurements. Strict estimated context reduction compares full evidence files vs response (UTF-8 bytes / 4), not actual model tokens. Selected-evidence compression also includes partial retrieval and is NOT a savings estimate. Historical detail flags may be unavailable. Setup, audit and graph-only operations have no baseline. Codex log usage is separate." })
 }
 pub fn print(r: &Report, gain: bool) {
     let t = &r.total;
@@ -627,6 +817,21 @@ pub fn print(r: &Report, gain: bool) {
     } else {
         println!("Estimated context reduction: n/a (no comparable evidence yet)");
     }
+    if n.selected_evidence_calls > 0 {
+        println!("Selected evidence compression (NOT token savings): {}% across {} calls; {} non-comparable",
+            fmt(t.selected_evidence_compression_percent), n.selected_evidence_calls, n.incomplete_selected_calls);
+    }
+    println!(
+        "Detailed samples: {} / {} | deduplicated items: {} | bytes saved to private artifacts: {}",
+        n.detailed_calls, n.calls, n.deduplicated_items, n.artifact_bytes
+    );
+    if !n.limit_reasons.is_empty() {
+        println!("Detail flags (overlapping counts): {:?}", n.limit_reasons);
+    }
+    println!(
+        "Cache restored entries: docs {} | source {}",
+        n.docs_restored, n.source_restored
+    );
     println!(
         "Latency ms (mean/median/p95): {}/{}/{}",
         fmt(t.mean_ms),

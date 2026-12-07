@@ -39,3 +39,5 @@ Cada índice é isolado por raiz, escopos, exclusões e formato. O servidor reva
 ## Escopo de uso
 
 Estas operações são somente leitura em relação ao projeto. A adoção e a manutenção autorizadas são executadas pelo agente.
+
+A partir da beta.4, `DOCATLAS_CACHE_DIR` no ambiente do host tambem habilita persistencia para CLI/MCP; `--cache-dir` explicito prevalece. Nao habilite automaticamente para projetos privados.

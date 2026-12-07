@@ -174,7 +174,7 @@ fn same_windows_name(left: &std::ffi::OsStr, right: &std::ffi::OsStr) -> bool {
 }
 
 #[cfg(windows)]
-fn link_strip_prefix<'a>(path: &'a Path, prefix: &Path) -> Option<&'a Path> {
+pub(crate) fn link_strip_prefix<'a>(path: &'a Path, prefix: &Path) -> Option<&'a Path> {
     let mut path = path.components();
     for part in prefix.components() {
         let found = path.next()?;
@@ -186,7 +186,7 @@ fn link_strip_prefix<'a>(path: &'a Path, prefix: &Path) -> Option<&'a Path> {
 }
 
 #[cfg(not(windows))]
-fn link_strip_prefix<'a>(path: &'a Path, prefix: &Path) -> Option<&'a Path> {
+pub(crate) fn link_strip_prefix<'a>(path: &'a Path, prefix: &Path) -> Option<&'a Path> {
     path.strip_prefix(prefix).ok()
 }
 
