@@ -131,6 +131,29 @@ jobs:
           done
           (cd "$bin"; find . -type f -name 'docatlas*' -printf '%P\0' | sort -z | xargs -0 sha256sum > SHA256SUMS)
           printf 'source_commit=%s\n' "$GITHUB_SHA" > "$bin/BUILD-SOURCE.txt"
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root = Path('plugins/doc-atlas')
+          targets = {
+              'windows-x64': 'x86_64-pc-windows-msvc',
+              'windows-arm64': 'aarch64-pc-windows-msvc',
+              'linux-x64': 'x86_64-unknown-linux-musl',
+              'linux-arm64': 'aarch64-unknown-linux-musl',
+              'macos-x64': 'x86_64-apple-darwin',
+              'macos-arm64': 'aarch64-apple-darwin',
+          }
+          platforms = []
+          for platform, target in targets.items():
+              relative = f"{platform}/docatlas" + ('.exe' if platform.startswith('windows-') else '')
+              data = (root / 'bin' / relative).read_bytes()
+              platforms.append({'platform': platform, 'target': target, 'path': relative,
+                                'sha256': hashlib.sha256(data).hexdigest(),
+                                'size_bytes': len(data), 'runtime': 'passed_native_tests_and_smoke'})
+          status = {'version': json.loads((root / 'plugin.json').read_text())['version'],
+                    'source_commit': os.environ['GITHUB_SHA'], 'platforms': platforms}
+          (root / 'bin' / 'BUILD-STATUS.json').write_text(json.dumps(status, indent=2) + '\n')
+          PY
           git add -f "$bin"
           git archive --format=zip --output="$RUNNER_TEMP/docatlas-marketplace.zip" "$(git write-tree)"
       - uses: actions/upload-artifact@v4

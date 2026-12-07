@@ -271,16 +271,23 @@ fn optional_read(project: &scope::Project, path: &Path) -> Result<Option<String>
     project.read(path).map(Some)
 }
 
-pub(crate) fn check(root: &Path) -> Result<Value, String> {
-    check_scoped(root, None, &[])
-}
-
 pub(crate) fn check_scoped(
     root: &Path,
     index: Option<&Path>,
     scopes: &[PathBuf],
 ) -> Result<Value, String> {
+    check_with_link_roots(root, index, scopes, &[])
+}
+
+pub(crate) fn check_with_link_roots(
+    root: &Path,
+    index: Option<&Path>,
+    scopes: &[PathBuf],
+    trusted_roots: &[String],
+) -> Result<Value, String> {
     let project = scope::Project::new(root, &[], &[])?;
+    let link_roots = scope::LinkRoots::new(&project, root, trusted_roots)?;
+    let link_root_labels = link_roots.labels();
     let agents_path = Path::new("AGENTS.md");
     let agents = optional_read(&project, agents_path);
     let guide = match &agents {
@@ -305,6 +312,7 @@ pub(crate) fn check_scoped(
                 return Ok(json!({
                     "status":"blocked", "changes_required":true, "schema":"unchecked",
                     "hub":null, "hub_status":"unchecked", "agents":"ambiguous_hub", "readme":"unchecked",
+                    "link_roots":link_root_labels,
                 }));
             }
         }
@@ -400,6 +408,7 @@ pub(crate) fn check_scoped(
                     },
                     false,
                 )
+                .with_link_roots(link_roots)
                 .run();
                 let status = if result.ok { "valid" } else { "invalid" };
                 report = Some(result);
@@ -426,10 +435,14 @@ pub(crate) fn check_scoped(
         "hub_status": hub_status,
         "agents": agents_status,
         "readme": readme_status,
+        "link_roots": link_root_labels,
     });
     if let Some(report) = report {
         result["error_count"] = json!(report.error_count);
         result["warning_count"] = json!(report.warning_count);
+        if !trusted_roots.is_empty() {
+            result["warning_counts"] = json!(report.warning_counts);
+        }
         if !report.ok {
             result["error_counts"] = json!(report.error_counts);
         }

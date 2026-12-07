@@ -65,6 +65,30 @@ exit 2
     Assert-True ($s.cli -eq 'current' -and $s.mcp -eq 'current') 'approved installation and MCP failed'
     Assert-True (($s.actions -join ',') -eq 'add_path') 'partial approval should leave only PATH pending'
     Assert-True ([Environment]::GetEnvironmentVariable('Path','User') -ceq $userPath) 'unapproved PATH write'
+    $project=Join-Path $base 'running-project'
+    [void][IO.Directory]::CreateDirectory($project)
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=$dest
+    $start.ArgumentList.Add('mcp')
+    $start.WorkingDirectory=$project
+    $start.UseShellExecute=$false
+    $start.RedirectStandardInput=$true
+    $start.RedirectStandardOutput=$true
+    $start.RedirectStandardError=$true
+    $start.CreateNoWindow=$true
+    $start.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
+    $holder=[Diagnostics.Process]::Start($start)
+    try {
+        Assert-True (!$holder.HasExited) 'test executable exited before upgrade'
+        $warnings=@()
+        & (Join-Path $package 'scripts/install-cli.ps1') -BinDir (Split-Path $dest -Parent) -NoPath -WarningVariable +warnings | Out-Null
+        Assert-True ($warnings.Count -eq 1 -and $warnings[0].Message -match 'backup retained') 'running executable backup was not preserved'
+        Assert-True (@(Get-ChildItem -LiteralPath (Split-Path $dest -Parent) -Filter '*.bak' -Force).Count -eq 1) 'locked backup is missing'
+    } finally {
+        $holder.StandardInput.Close()
+        if (!$holder.WaitForExit(5000)) { $holder.Kill(); $holder.WaitForExit() }
+        $holder.Dispose()
+    }
     $before=(Get-FileHash -LiteralPath $dest).Hash
     $stamp=(Get-Item -LiteralPath $dest).LastWriteTimeUtc
     $s=Read-Status
@@ -108,5 +132,10 @@ exit 2
     Write-Output 'PASS: Windows environment status, explicit approval, partial approval, upgrade, legacy migration, conflict and package checks.'
 } finally {
     $env:LOCALAPPDATA=$oldLocal; $env:CODEX_HOME=$oldHome; $env:Path=$oldPath; $env:DOCATLAS_TEST_MCP_STATE=$oldState
-    if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
+    if (Test-Path -LiteralPath $base) {
+        $resolved=(Resolve-Path -LiteralPath $base).Path
+        $tempRoot=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')
+        if (!$resolved.StartsWith($tempRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($resolved) -notmatch '^docatlas-env-test-[a-f0-9]{32}$') { throw 'Unsafe test cleanup path' }
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
 }

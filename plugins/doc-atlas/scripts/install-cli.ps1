@@ -38,6 +38,7 @@ $tmp=Join-Path $dir ('.docatlas-'+$stamp+'.exe')
 $tmpMarker=Join-Path $dir ('.docatlas-'+$stamp+'.json')
 $backup=Join-Path $dir ('.docatlas-'+$stamp+'.bak')
 $markerBackup=Join-Path $dir ('.docatlas-'+$stamp+'.marker.bak')
+$completed=$false
 try{
  [IO.File]::Copy($source,$tmp,$false)
  if((Get-FileHash -LiteralPath $tmp).Hash -ne $expected){throw 'Copy integrity check failed'}
@@ -57,8 +58,14 @@ try{
   throw
  }
  if((Get-FileHash -LiteralPath $dest).Hash -ne $expected){throw 'Installed hash mismatch'}
+ $completed=$true
 }finally{
- foreach($p in @($tmp,$tmpMarker,$backup,$markerBackup)){if(Test-Path -LiteralPath $p){Remove-Item -LiteralPath $p -Force}}
+ foreach($p in @($tmp,$tmpMarker,$backup,$markerBackup)){
+  if(Test-Path -LiteralPath $p){
+   try{Remove-Item -LiteralPath $p -Force -ErrorAction Stop}
+   catch{if($completed -and $p -eq $backup){Write-Warning "Previous executable backup retained: $p"}else{throw}}
+  }
+ }
 }
 if(!$NoPath){
  $old=[Environment]::GetEnvironmentVariable('Path','User')

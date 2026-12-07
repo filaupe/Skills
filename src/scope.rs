@@ -1,6 +1,6 @@
 use ignore::WalkBuilder;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Metadata};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -86,6 +86,310 @@ pub(crate) fn unsafe_metadata(metadata: &Metadata) -> bool {
         }
     }
     false
+}
+
+// Trusted paths allow leading traversal. Interior `..` could hide an unsafe
+// component that the filesystem would traverse before reaching the target.
+pub(crate) fn link_relative(path: &Path) -> Result<PathBuf, String> {
+    let mut result = PathBuf::new();
+    let mut descended = false;
+    for component in path.components() {
+        match component {
+            Component::CurDir => (),
+            Component::ParentDir if !descended => result.push(".."),
+            Component::Normal(name) => {
+                result.push(relative(Path::new(name))?);
+                descended = true;
+            }
+            _ => {
+                return Err(format!(
+                    "expected relative link path with leading traversal only: {}",
+                    display(path)
+                ))
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn sensitive_component(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let stem = name.trim_start_matches('.').split('.').next().unwrap_or("");
+    matches!(
+        stem,
+        "env" | "id_rsa" | "id_dsa" | "id_ecdsa" | "id_ed25519" | "con" | "prn" | "aux" | "nul"
+    ) || (stem.starts_with("com") || stem.starts_with("lpt"))
+        && stem.len() == 4
+        && stem.as_bytes()[3].is_ascii_digit()
+        || matches!(
+            name.as_str(),
+            ".git"
+                | ".svn"
+                | ".hg"
+                | ".ssh"
+                | ".aws"
+                | ".azure"
+                | ".gnupg"
+                | ".kube"
+                | ".docker"
+                | ".netrc"
+                | ".npmrc"
+                | ".pypirc"
+                | ".htpasswd"
+        )
+        || [".pem", ".key", ".pfx", ".p12", ".ppk", ".jks", ".keystore"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+        || name
+            .split(['.', '-', '_'])
+            .any(|part| matches!(part, "secret" | "secrets" | "credential" | "credentials"))
+}
+
+#[cfg(windows)]
+fn same_windows_name(left: &std::ffi::OsStr, right: &std::ffi::OsStr) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CompareStringOrdinal(
+            left: *const u16,
+            left_len: i32,
+            right: *const u16,
+            right_len: i32,
+            ignore_case: i32,
+        ) -> i32;
+    }
+
+    if left == right {
+        return true;
+    }
+    let left: Vec<_> = left.encode_wide().collect();
+    let right: Vec<_> = right.encode_wide().collect();
+    let (Ok(left_len), Ok(right_len)) = (i32::try_from(left.len()), i32::try_from(right.len()))
+    else {
+        return false;
+    };
+    // Both buffers remain valid for their explicit lengths during the call.
+    unsafe { CompareStringOrdinal(left.as_ptr(), left_len, right.as_ptr(), right_len, 1) == 2 }
+}
+
+#[cfg(windows)]
+fn link_strip_prefix<'a>(path: &'a Path, prefix: &Path) -> Option<&'a Path> {
+    let mut path = path.components();
+    for part in prefix.components() {
+        let found = path.next()?;
+        if !same_windows_name(found.as_os_str(), part.as_os_str()) {
+            return None;
+        }
+    }
+    Some(path.as_path())
+}
+
+#[cfg(not(windows))]
+fn link_strip_prefix<'a>(path: &'a Path, prefix: &Path) -> Option<&'a Path> {
+    path.strip_prefix(prefix).ok()
+}
+
+fn excluded_link_path(project: &Project, path: &Path) -> bool {
+    project
+        .exclusions()
+        .iter()
+        .any(|exclude| link_strip_prefix(path, exclude).is_some())
+}
+
+fn plain_link_metadata(path: &Path, allow_missing: bool) -> Result<Option<Metadata>, String> {
+    let mut current = PathBuf::new();
+    let mut metadata = None;
+    let mut missing = false;
+    for part in path.components() {
+        if let Component::Normal(name) = part {
+            relative(Path::new(name))?;
+            if sensitive_component(name.to_str().ok_or("non-UTF-8 link path")?) {
+                return Err("sensitive link path".into());
+            }
+        }
+        #[cfg(windows)]
+        if let Component::Prefix(prefix) = part {
+            use std::path::Prefix;
+            if !matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)) {
+                return Err("trusted link path must use a local drive".into());
+            }
+        }
+        match part {
+            Component::ParentDir => {
+                if !current.pop() {
+                    return Err("link path escapes the filesystem root".into());
+                }
+            }
+            _ => current.push(part),
+        }
+        if matches!(part, Component::Prefix(_)) || missing {
+            continue;
+        }
+        let info = match fs::symlink_metadata(&current) {
+            Ok(info) => info,
+            Err(e) if allow_missing && e.kind() == std::io::ErrorKind::NotFound => {
+                missing = true;
+                continue;
+            }
+            Err(e) => return Err(format!("link path: {e}")),
+        };
+        if unsafe_metadata(&info) {
+            return Err("unsafe symlink/reparse point in link path".into());
+        }
+        #[cfg(windows)]
+        if let Component::Normal(name) = part {
+            let canonical = current
+                .canonicalize()
+                .map_err(|e| format!("link path: {e}"))?;
+            if !canonical
+                .file_name()
+                .is_some_and(|actual| same_windows_name(actual, name))
+            {
+                return Err("nonliteral name in link path".into());
+            }
+        }
+        metadata = Some(info);
+    }
+    Ok(metadata.filter(|_| !missing))
+}
+
+#[derive(Default)]
+pub(crate) struct LinkRoots(BTreeMap<PathBuf, LinkRoot>);
+
+struct LinkRoot {
+    mapped: Option<PathBuf>,
+    physical: PathBuf,
+}
+
+impl LinkRoots {
+    pub(crate) fn new(
+        project: &Project,
+        root_arg: &Path,
+        values: &[String],
+    ) -> Result<Self, String> {
+        if values.is_empty() {
+            return Ok(Self::default());
+        }
+        let supplied_root = std::path::absolute(root_arg).map_err(|e| e.to_string())?;
+        plain_link_metadata(&supplied_root, false)?;
+        let mut roots = BTreeMap::new();
+        for value in values {
+            let (alias, mapped) = value
+                .split_once('=')
+                .map_or((value.as_str(), None), |(a, p)| (a, Some(PathBuf::from(p))));
+            let alias = link_relative(Path::new(alias))?;
+            if !matches!(alias.components().next_back(), Some(Component::Normal(_))) {
+                return Err("--link-root must name a specific directory".into());
+            }
+            let logical = project.root.join(&alias);
+            if mapped.is_some()
+                && plain_link_metadata(&logical, true)?.is_some_and(|metadata| !metadata.is_dir())
+            {
+                return Err("--link-root alias must name a directory".into());
+            }
+            let physical = mapped.as_deref().unwrap_or(&logical);
+            if !physical.is_absolute()
+                || (mapped.is_some()
+                    && physical
+                        .components()
+                        .any(|part| part == Component::ParentDir))
+            {
+                return Err(
+                    "--link-root mapping requires an absolute directory without traversal".into(),
+                );
+            }
+            if !plain_link_metadata(physical, false)?.is_some_and(|metadata| metadata.is_dir()) {
+                return Err("--link-root must name an existing directory".into());
+            }
+            let physical = physical.canonicalize().map_err(|e| e.to_string())?;
+            if physical.parent().is_none() || link_strip_prefix(&project.root, &physical).is_some()
+            {
+                return Err("--link-root cannot authorize the filesystem root or the project and its ancestors".into());
+            }
+            if excluded_link_path(project, &alias)
+                || link_strip_prefix(&physical, &project.root)
+                    .is_some_and(|path| excluded_link_path(project, path))
+            {
+                return Err("--link-root cannot authorize an explicitly excluded directory".into());
+            }
+            if roots
+                .get(&alias)
+                .is_some_and(|old: &LinkRoot| old.mapped != mapped || old.physical != physical)
+            {
+                return Err("conflicting --link-root mappings".into());
+            }
+            roots.insert(alias, LinkRoot { mapped, physical });
+        }
+        Ok(Self(roots))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn covers(&self, path: &Path) -> bool {
+        self.0.keys().any(|alias| path.starts_with(alias))
+    }
+
+    pub(crate) fn labels(&self) -> Vec<String> {
+        let mut labels: Vec<_> = self
+            .0
+            .iter()
+            .map(|(alias, root)| {
+                let alias = display(alias);
+                root.mapped
+                    .as_ref()
+                    .map_or(alias.clone(), |path| format!("{alias}={}", display(path)))
+            })
+            .collect();
+        labels.sort();
+        labels
+    }
+
+    pub(crate) fn check(&self, project: &Project, path: &Path) -> Option<Result<(), String>> {
+        let (_, suffix, root) = self
+            .0
+            .iter()
+            .filter_map(|(alias, root)| {
+                path.strip_prefix(alias)
+                    .ok()
+                    .map(|suffix| (alias, suffix, root))
+            })
+            .max_by_key(|(alias, _, _)| alias.components().count())?;
+        Some((|| {
+            if blocked(suffix) || excluded_link_path(project, path) {
+                return Err("excluded link path".into());
+            }
+            let logical = project.root.join(path);
+            let physical = if let Some(mapped) = &root.mapped {
+                if plain_link_metadata(&logical, true)?.is_some_and(|metadata| !metadata.is_file())
+                {
+                    return Err("mapped link path is not a plain file".into());
+                }
+                mapped.join(suffix)
+            } else {
+                logical
+            };
+            if !plain_link_metadata(&physical, false)?.is_some_and(|metadata| metadata.is_file()) {
+                return Err("trusted link must point to a plain file".into());
+            }
+            // A final path check detects visible redirects, but does not pin the
+            // directories against concurrent replacement between lookups.
+            let resolved = physical.canonicalize().map_err(|e| e.to_string())?;
+            if !link_strip_prefix(&resolved, &root.physical.join(suffix))
+                .is_some_and(|rest| rest.as_os_str().is_empty())
+            {
+                return Err("trusted link target redirected from its authorized path".into());
+            }
+            if link_strip_prefix(&resolved, &project.root)
+                .is_some_and(|path| excluded_link_path(project, path))
+            {
+                return Err("excluded link path".into());
+            }
+            Ok(())
+        })())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

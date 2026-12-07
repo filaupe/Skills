@@ -1,5 +1,5 @@
 use percent_encoding::percent_decode_str;
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CowStr, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -154,6 +154,14 @@ pub(crate) fn cells(row: &str) -> Option<Vec<String>> {
     Some(result)
 }
 
+fn link_target(link_type: LinkType, dest_url: CowStr<'_>) -> String {
+    if link_type == LinkType::Email {
+        format!("mailto:{dest_url}")
+    } else {
+        dest_url.into_string()
+    }
+}
+
 fn managed_table(text: &str, markers: &[(bool, usize)]) -> Option<Result<Vec<Link>, String>> {
     if markers.is_empty() {
         return None;
@@ -199,7 +207,11 @@ fn managed_table(text: &str, markers: &[(bool, usize)]) -> Option<Result<Vec<Lin
         }
         let targets: Vec<String> = Parser::new_ext(cells[2].trim(), options())
             .filter_map(|event| match event {
-                Event::Start(Tag::Link { dest_url, .. }) => Some(dest_url.into_string()),
+                Event::Start(Tag::Link {
+                    link_type,
+                    dest_url,
+                    ..
+                }) => Some(link_target(link_type, dest_url)),
                 _ => None,
             })
             .collect();
@@ -281,8 +293,12 @@ pub fn parse(text: &str) -> Document {
                     title.push(' ');
                 }
             }
-            Event::Start(Tag::Link { dest_url, .. }) => links.push(Link {
-                target: dest_url.into_string(),
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) => links.push(Link {
+                target: link_target(link_type, dest_url),
                 line,
                 image: false,
             }),
@@ -333,6 +349,14 @@ pub enum Target {
 }
 
 pub fn resolve(source: &Path, raw: &str) -> Result<Target, String> {
+    resolve_path(source, raw, false)
+}
+
+pub(crate) fn resolve_trusted_link(source: &Path, raw: &str) -> Result<Target, String> {
+    resolve_path(source, raw, true)
+}
+
+fn resolve_path(source: &Path, raw: &str, trusted: bool) -> Result<Target, String> {
     // External URLs are never fetched or resolved as local paths.
     if raw.starts_with("//") {
         return Ok(Target::External);
@@ -364,6 +388,19 @@ pub fn resolve(source: &Path, raw: &str) -> Result<Target, String> {
     if decoded.is_empty() {
         return Ok(Target::Local {
             path: source.to_owned(),
+            anchor,
+        });
+    }
+    if trusted {
+        let path = crate::scope::link_relative(Path::new(decoded.as_ref()))?;
+        let mut target = source.parent().unwrap_or(Path::new("")).to_owned();
+        for part in path.components() {
+            if part != std::path::Component::ParentDir || target.ends_with("..") || !target.pop() {
+                target.push(part);
+            }
+        }
+        return Ok(Target::Local {
+            path: target,
             anchor,
         });
     }

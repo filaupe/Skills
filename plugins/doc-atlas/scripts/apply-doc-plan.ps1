@@ -7,6 +7,7 @@ param(
  [Parameter(Mandatory,ParameterSetName='Apply')][string]$StagedRoot,
  [Parameter(Mandatory,ParameterSetName='Apply')][string]$Plan,
  [Parameter(ParameterSetName='Apply')][string]$Binary,
+ [Parameter(ParameterSetName='Apply')][string[]]$LinkRoot=@(),
  [Parameter(Mandatory,ParameterSetName='Recover')][switch]$Recover
 )
 $ErrorActionPreference='Stop'
@@ -98,6 +99,7 @@ function Validate([string]$root,$p){
  }
  $args=@('validate','--root',$root,'--index',[string]$p.index,'--max-issues','10000')
  foreach($scope in @($p.scopes)){$args+=@('--scope',[string]$scope)}
+ foreach($trusted in $LinkRoot){$args+="--link-root=$trusted"}
  $result=& $script:validator @args
  $ec=$LASTEXITCODE
  if($ec -ne 0){throw "Strict validation failed (exit $ec)"}

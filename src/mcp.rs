@@ -1,6 +1,10 @@
 //! Local STDIO MCP surface. The host selects the workspace at process startup.
 //! Tool arguments never select a filesystem root or execute commands.
-use crate::{code, find, knowledge, retrieve, scope, validate};
+use crate::{
+    code, find, knowledge,
+    mcp_link_policy::{LinkPolicy, INVALID_ROOTS},
+    retrieve, scope, validate,
+};
 use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -24,6 +28,7 @@ const MAX_OUTPUT: usize = 12000;
 #[derive(Clone)]
 struct Atlas {
     root: PathBuf,
+    link_policy: LinkPolicy,
     gate: Arc<tokio::sync::Semaphore>,
     cache: Arc<Mutex<knowledge::Cache>>,
     scan: bool,
@@ -379,7 +384,11 @@ fn read_sections(root: &Path, args: ReadArgs) -> Result<String, String> {
     Ok(cap(out, budget))
 }
 
-fn audit_docs(root: &Path, args: AuditArgs) -> Result<String, String> {
+fn audit_docs(
+    root: &Path,
+    args: AuditArgs,
+    link_policy: Option<&LinkPolicy>,
+) -> Result<String, String> {
     let requested_chars = args.max_chars.unwrap_or(4000);
     let budget = requested_chars.clamp(256, MAX_OUTPUT);
     let requested_issues = args.max_issues.unwrap_or(30);
@@ -390,6 +399,11 @@ fn audit_docs(root: &Path, args: AuditArgs) -> Result<String, String> {
     if !allowed.contains(&index) {
         return Err("index is missing or outside inventoried documentation scope".into());
     }
+    let values = link_policy
+        .map(LinkPolicy::load)
+        .transpose()?
+        .unwrap_or_default();
+    let link_roots = scope::LinkRoots::new(&project, root, &values).map_err(|_| INVALID_ROOTS)?;
     let report = validate::Validator::new(
         project,
         index,
@@ -399,6 +413,7 @@ fn audit_docs(root: &Path, args: AuditArgs) -> Result<String, String> {
         },
         false,
     )
+    .with_link_roots(link_roots)
     .run();
     // Findings are successful audit results, not transport errors.
     let mut out = String::new();
@@ -637,6 +652,7 @@ fn project_context(
     mut args: ContextArgs,
     cache: &mut knowledge::Cache,
     scan: bool,
+    link_policy: Option<&LinkPolicy>,
 ) -> Result<String, String> {
     // Explicit operations take precedence over conservative inference.
     let structured = !args.symbols.is_empty()
@@ -839,7 +855,11 @@ fn project_context(
             max_issues: Some(100),
             max_chars: Some(portion.max(256)),
         };
-        append("DOCUMENTATION AUDIT", audit_docs(root, req), portion);
+        append(
+            "DOCUMENTATION AUDIT",
+            audit_docs(root, req, link_policy),
+            portion,
+        );
     }
     if !args.queries.is_empty() {
         let portion = share(weights[2]);
@@ -1003,11 +1023,28 @@ impl Atlas {
                 if args.scopes.len() > 8 {
                     return Err("at most 8 documentation scopes".into());
                 }
-                let value = crate::setup_status::check_scoped(
-                    &self.root,
-                    args.index.as_deref(),
-                    &args.scopes,
-                )?;
+                let roots = self.link_policy.load()?;
+                let mut value = if roots.is_empty() {
+                    crate::setup_status::check_scoped(
+                        &self.root,
+                        args.index.as_deref(),
+                        &args.scopes,
+                    )?
+                } else {
+                    crate::setup_status::check_with_link_roots(
+                        &self.root,
+                        args.index.as_deref(),
+                        &args.scopes,
+                        &roots,
+                    )
+                    .map_err(|_| "MCP setup validation failed under the configured link policy")?
+                };
+                if !roots.is_empty() {
+                    value
+                        .as_object_mut()
+                        .expect("setup status object")
+                        .remove("link_roots");
+                }
                 crate::metrics::setup_status(&value);
                 serde_json::to_string(&value).map_err(|e| e.to_string())
             }
@@ -1019,6 +1056,7 @@ impl Atlas {
                     .lock()
                     .map_err(|_| "index cache unavailable".to_owned())?,
                 self.scan,
+                Some(&self.link_policy),
             ),
             "retrieve_docs" => retrieve_docs(
                 &self.root,
@@ -1056,6 +1094,7 @@ impl Atlas {
             "audit_docs" => audit_docs(
                 &self.root,
                 serde_json::from_value(args).map_err(|e| format!("invalid arguments: {e}"))?,
+                Some(&self.link_policy),
             ),
             _ => Err("unknown tool".into()),
         }
@@ -1149,6 +1188,7 @@ pub(crate) fn run_context(
         args,
         &mut knowledge::Cache::persistent(cache_dir),
         false,
+        None,
     )
 }
 
@@ -1159,6 +1199,7 @@ pub fn run(root: &Path, scan: bool, cache_dir: Option<PathBuf>) -> Result<(), St
         .map_err(|e| e.to_string())?;
     runtime.block_on(async move {
         let server = Atlas {
+            link_policy: LinkPolicy::new(&root),
             root,
             gate: Arc::new(tokio::sync::Semaphore::new(1)),
             cache: Arc::new(Mutex::new(knowledge::Cache::persistent(cache_dir))),

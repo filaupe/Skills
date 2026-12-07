@@ -90,7 +90,7 @@ pub fn compare(path: &Path, current: &mut Report) -> Result<(), String> {
         return Err("comparison requires complete reports; increase --max-issues".into());
     }
     if before.context != current.context {
-        return Err("baseline requires the same hub, scopes, exclusions, thresholds and --allow-legacy mode".into());
+        return Err("baseline requires the same hub, scopes, exclusions, thresholds, --allow-legacy mode and --link-root policy".into());
     }
     current.comparison = Some(Comparison {
         errors: compare_issues(before.errors, &mut current.errors),

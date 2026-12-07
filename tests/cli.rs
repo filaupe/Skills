@@ -96,6 +96,16 @@ fn hierarchical_monorepo() {
 }
 
 #[test]
+fn email_autolink_is_external() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(r, "docs/README.md", index(&[("A", "a.md")], Some(2)));
+    put(r, "docs/a.md", "# A\n\n<user@example.org>\n");
+    let out = run(r, "validate", &[]);
+    assert!(out.status.success(), "{:?}", data(&out));
+}
+
+#[test]
 fn broken_links_orphan_and_anchor() {
     let d = TempDir::new().unwrap();
     let r = d.path();
@@ -320,6 +330,27 @@ fn search_and_section_limits() {
     ));
     assert_eq!(short["truncated"], true);
     assert_eq!(short["next_line"], 5);
+}
+
+#[test]
+fn index_rejects_email_autolink_even_when_local_file_exists() {
+    let d = TempDir::new().unwrap();
+    let r = d.path();
+    put(
+        r,
+        "docs/README.md",
+        index(&[("A", "a.md")], Some(2)).replace("[A](a.md)", "<user@example.org.md>"),
+    );
+    put(r, "docs/user@example.org.md", "# A\n");
+    let report = data(&run(r, "validate", &[]));
+    assert!(
+        report["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "external_route"),
+        "{report:?}"
+    );
 }
 
 #[test]

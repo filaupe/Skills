@@ -18,6 +18,7 @@ mod knowledge_bench;
 mod lexicon;
 mod markdown;
 mod mcp;
+mod mcp_link_policy;
 mod metadata;
 mod metrics;
 mod retrieve;
@@ -92,6 +93,9 @@ enum Commands {
         /// Documentation scope; defaults to the hub directory and can be repeated.
         #[arg(long, value_name = "PATH")]
         scope: Vec<PathBuf>,
+        /// Allow ordinary links to a relative directory or ALIAS=ABSOLUTE_DIR. Repeatable.
+        #[arg(long, value_name = "PATH")]
+        link_root: Vec<String>,
     },
     /// Validate a documentation hub, index coverage, links, anchors and metadata.
     Validate {
@@ -99,6 +103,9 @@ enum Commands {
         scope: ScopeArgs,
         #[arg(long, default_value = "docs/README.md")]
         index: PathBuf,
+        /// Allow ordinary links to a relative directory or ALIAS=ABSOLUTE_DIR. Repeatable.
+        #[arg(long, value_name = "PATH")]
+        link_root: Vec<String>,
         #[arg(long, default_value_t = 4000)]
         index_chars: usize,
         #[arg(long, default_value_t = 40)]
@@ -384,12 +391,14 @@ fn execute(cli: Cli) -> Result<u8, String> {
             }
             Ok(0)
         }
-        Commands::SetupStatus { root, index, scope } => {
-            let report = if index.is_none() && scope.is_empty() {
-                setup_status::check(&root)?
-            } else {
-                setup_status::check_scoped(&root, index.as_deref(), &scope)?
-            };
+        Commands::SetupStatus {
+            root,
+            index,
+            scope,
+            link_root,
+        } => {
+            let report =
+                setup_status::check_with_link_roots(&root, index.as_deref(), &scope, &link_root)?;
             metrics::setup_status(&report);
             emit(&report, pretty)?;
             Ok(0)
@@ -397,6 +406,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
         Commands::Validate {
             scope,
             index,
+            link_root,
             index_chars,
             index_entries,
             doc_chars,
@@ -414,23 +424,32 @@ fn execute(cli: Cli) -> Result<u8, String> {
             bounded(doc_chars, 10_000_000, "doc-chars")?;
             bounded(max_issues, 10_000, "max-issues")?;
             let project = scope.project(hub.parent().unwrap_or(Path::new("")))?;
+            let link_roots = scope::LinkRoots::new(&project, &scope.root, &link_root)?;
             let limits = validate::Limits {
                 index_chars,
                 index_entries,
                 doc_chars,
                 max_issues,
             };
-            let mut report = validate::Validator::new(project, hub, limits, allow_legacy).run();
+            let mut report = validate::Validator::new(project, hub, limits, allow_legacy)
+                .with_link_roots(link_roots)
+                .run();
             if let Some(path) = baseline {
                 validation_delta::compare(&path, &mut report)?;
             }
             let code = if report.ok { 0 } else { 1 };
             if summary {
-                emit(
-                    &setup_review::diagnostics(&report, None, "all", None, 0, 0)?,
-                    pretty,
-                )?;
+                let mut result = setup_review::diagnostics(&report, None, "all", None, 0, 0)?;
+                result["link_roots"] = json!(report.context.link_roots);
+                emit(&result, pretty)?;
             } else if brief {
+                if !report.context.link_roots.is_empty() {
+                    metric_println!(
+                        "Trusted link roots: {}",
+                        serde_json::to_string(&report.context.link_roots)
+                            .map_err(|e| e.to_string())?
+                    );
+                }
                 brief::validate(&report);
             } else {
                 emit(&report, pretty)?;

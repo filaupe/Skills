@@ -50,6 +50,8 @@ pub struct ValidationContext {
     pub hub: String,
     pub scopes: Vec<String>,
     pub excludes: Vec<String>,
+    #[serde(default)]
+    pub link_roots: Vec<String>,
     pub allow_legacy: bool,
     pub index_chars: usize,
     pub index_entries: usize,
@@ -75,6 +77,7 @@ pub struct Report {
 
 pub struct Validator {
     project: Project,
+    link_roots: scope::LinkRoots,
     hub: PathBuf,
     limits: Limits,
     allow_legacy: bool,
@@ -93,6 +96,7 @@ impl Validator {
     pub fn new(project: Project, hub: PathBuf, limits: Limits, allow_legacy: bool) -> Self {
         Self {
             project,
+            link_roots: Default::default(),
             hub,
             limits,
             allow_legacy,
@@ -106,6 +110,11 @@ impl Validator {
             errors: BTreeSet::new(),
             warnings: BTreeSet::new(),
         }
+    }
+
+    pub(crate) fn with_link_roots(mut self, roots: scope::LinkRoots) -> Self {
+        self.link_roots = roots;
+        self
     }
 
     fn issue(
@@ -167,7 +176,51 @@ impl Validator {
     }
 
     fn check_link(&mut self, source: &Path, link: &Link, route: bool) -> Option<PathBuf> {
-        let (target, anchor) = match markdown::resolve(source, &link.target) {
+        let resolved = markdown::resolve(source, &link.target);
+        if !route && !self.link_roots.is_empty() && !self.is_catalog_link(source, link) {
+            let trusted = match markdown::resolve_trusted_link(source, &link.target) {
+                Ok(Target::Local { path, anchor }) => self
+                    .link_roots
+                    .check(&self.project, &path)
+                    .map(|result| result.map(|()| (path, anchor))),
+                Err(e) if matches!(&resolved, Ok(Target::Local { path, .. }) if self.link_roots.covers(path)) => {
+                    Some(Err(e))
+                }
+                _ => None,
+            };
+            match trusted {
+                Some(Ok((path, anchor))) => {
+                    let strict = matches!(&resolved, Ok(Target::Local { path, .. }) if self.project.metadata(path).is_ok());
+                    if (!strict || self.project.is_archived(&path) || link.image)
+                        && !anchor.is_empty()
+                        && scope::markdown(&path)
+                    {
+                        self.issue(
+                            false,
+                            "unchecked_anchor",
+                            source,
+                            Some(link.line),
+                            format!("anchor in trusted link target not checked: {}", link.target),
+                        );
+                    }
+                    if !strict {
+                        return None;
+                    }
+                }
+                Some(Err(e)) => {
+                    self.issue(
+                        true,
+                        "broken_link",
+                        source,
+                        Some(link.line),
+                        format!("broken or unsafe link {}: {e}", link.target),
+                    );
+                    return None;
+                }
+                None => (),
+            }
+        }
+        let (target, anchor) = match resolved {
             Ok(Target::External) => {
                 if route {
                     self.issue(
@@ -284,6 +337,19 @@ impl Validator {
             }
         }
         Some(target)
+    }
+
+    fn is_catalog_link(&self, source: &Path, link: &Link) -> bool {
+        !link.image
+            && self
+                .documents
+                .get(source)
+                .and_then(|doc| doc.index.as_ref())
+                .and_then(|index| index.as_ref().ok())
+                .is_some_and(|rows| {
+                    rows.binary_search_by_key(&link.line, |row| row.line)
+                        .is_ok_and(|row| rows[row].target == link.target)
+                })
     }
 
     fn visit(&mut self, path: &Path, depth: usize) {
@@ -573,6 +639,7 @@ impl Validator {
             hub: scope::display(&self.hub),
             scopes,
             excludes,
+            link_roots: self.link_roots.labels(),
             allow_legacy: self.allow_legacy,
             index_chars: self.limits.index_chars,
             index_entries: self.limits.index_entries,

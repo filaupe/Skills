@@ -1,6 +1,6 @@
 {
     "name":  "doc-atlas",
-    "version":  "0.8.0-beta.1",
+    "version":  "0.8.0-beta.2",
     "description":  "Configure, audite e mantenha a documentação de projetos com três skills especializadas e inteligência de contexto local compartilhada.",
     "license":  "Unlicense",
     "keywords":  [
