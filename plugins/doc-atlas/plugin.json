@@ -1,7 +1,7 @@
 {
     "$schema":  "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
     "name":  "doc-atlas",
-    "version":  "0.8.0-beta.5",
+    "version":  "0.8.0-beta.6",
     "description":  "Configure, audit, and maintain project documentation with three specialized skills and shared local context intelligence.",
     "license":  "Unlicense",
     "keywords":  [
@@ -18,7 +18,7 @@
                                                             "longDescription":  "Use DocAtlas Setup for adoption and migration, DocAtlas Audit for read-only diagnosis, and DocAtlas Maintain for incremental updates. They share the Rust core, MCP, and client project guides.",
                                                             "category":  "Developer Tools",
                                                             "defaultPrompt":  [
-                                                                                  "Use $doc-atlas-setup to adopt or migrate this project: organize documentation, update the client project guide, and validate its structure.",
+                                                                                  "Use $doc-atlas-setup to configure this project: check documentation and the client guide, offer persistent index caching, and migrate only when needed.",
                                                                                   "Use $doc-atlas-audit to check documentation coverage, links, indexes, and consistency without modifying files.",
                                                                                   "Use $doc-atlas-maintain to update only the documentation and indexes affected by the current changes."
                                                                               ]

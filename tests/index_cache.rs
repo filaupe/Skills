@@ -639,3 +639,118 @@ fn activity_is_renewed_and_reenable_uses_the_saved_directory() {
     assert_eq!(reused["index"]["persistent"], true, "{reused}");
     assert_eq!(reused["index"]["changed"], 0);
 }
+
+#[test]
+fn current_project_setup_can_grant_cache_without_document_changes() {
+    let f = Fixture::new();
+    let hub = "---\ndocumentation_schema: 2\n---\n# Index\n\n<!-- doc-atlas:index -->\n| Topic | When to consult | Document / section |\n| --- | --- | --- |\n| Contract | Session marker | [Contract](a.md#contract) |\n<!-- /doc-atlas:index -->\n";
+    let source = include_str!("../plugins/doc-atlas/references/adoption.md");
+    let body = source
+        .split_once("<!-- doc-atlas:agents -->")
+        .unwrap()
+        .1
+        .split_once("<!-- /doc-atlas:agents -->")
+        .unwrap()
+        .0;
+    let guide = format!("<!-- doc-atlas:agents -->{body}<!-- /doc-atlas:agents -->\n");
+    fs::write(f.root.join("docs/README.md"), hub).unwrap();
+    fs::write(
+        f.root.join("README.md"),
+        "[Documentation](docs/README.md)\n",
+    )
+    .unwrap();
+    fs::write(f.root.join("AGENTS.md"), &guide).unwrap();
+    fs::write(
+        f.root.join("CLAUDE.md"),
+        guide.replace("doc-atlas:agents", "doc-atlas:claude"),
+    )
+    .unwrap();
+
+    let paths = [
+        "README.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "docs/README.md",
+        "docs/a.md",
+        "src/a.py",
+    ];
+    let contents: Vec<_> = paths
+        .iter()
+        .map(|p| fs::read(f.root.join(p)).unwrap())
+        .collect();
+
+    let mut mcp = Session::start(&f);
+    for client in ["codex", "claude", "antigravity"] {
+        let result = data(f.run(&["setup-status", "--client", client]));
+        assert_eq!(result["status"], "up_to_date", "{client}: {result}");
+        assert_eq!(result["index_cache"]["reason"], "project consent is absent");
+        let remote: Value =
+            serde_json::from_str(&mcp.tool("setup-status", json!({"client": client}))).unwrap();
+        assert_eq!(remote["status"], result["status"]);
+        assert_eq!(remote["index_cache"], result["index_cache"]);
+    }
+    // A read-only inspection (including a declined offer) must leave no policy
+    // or cache behind. The real grant requires explicit confirmation.
+    assert!(!f.policy.exists() && !f.cache.exists());
+    assert!(!f.run(&["cache", "enable"]).status.success());
+    assert!(!f.policy.exists() && !f.cache.exists());
+
+    // Simulate the action after explicit user consent; no document migration.
+    f.enable();
+    let status = data(f.run(&["cache", "status"]));
+    assert_eq!(status["enabled"], true);
+    assert_eq!(status["mode"], "persistent");
+    assert_eq!(status["bytes"], 0, "setup need not prewarm indexes");
+    for client in ["codex", "claude", "antigravity"] {
+        let result = data(f.run(&["setup-status", "--client", client]));
+        let remote: Value =
+            serde_json::from_str(&mcp.tool("setup-status", json!({"client": client}))).unwrap();
+        assert_eq!(result["status"], "up_to_date");
+        assert_eq!(result["index_cache"]["enabled"], true);
+        assert_eq!(remote["index_cache"], result["index_cache"]);
+    }
+    assert!(f.find()["index"]["persistent"] == true);
+    assert!(data(f.run(&["cache", "disable"]))["enabled"] == false);
+    let disabled = data(f.run(&["cache", "status"]));
+    assert_eq!(disabled["reason"], "project consent is revoked");
+    assert_eq!(disabled["mode"], "memory");
+    let result = data(f.run(&["setup-status"]));
+    assert_eq!(result["status"], "up_to_date");
+    assert_eq!(result["index_cache"]["reason"], disabled["reason"]);
+
+    for (path, original) in paths.iter().zip(contents) {
+        assert_eq!(
+            fs::read(f.root.join(path)).unwrap(),
+            original,
+            "{path} changed"
+        );
+    }
+}
+
+#[test]
+fn setup_instructions_handle_consent_before_documentation_fast_exit() {
+    let skill = include_str!("../plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md");
+    let consent = skill
+        .find("## Project cache consent (before the fast exit)")
+        .unwrap();
+    let exit = skill
+        .find("If documentation is `up_to_date` after the consent decision")
+        .unwrap();
+    assert!(consent < exit);
+    let step = &skill[consent..exit];
+    for required in [
+        "setup-status.index_cache",
+        "project consent is absent",
+        "Only after that approval",
+        "cache --root ABSOLUTE_PROJECT enable --yes",
+        "cache --root ABSOLUTE_PROJECT status",
+        "Do not ask the user to run commands",
+        "A revoked grant stays revoked",
+        "Index consent does not authorize",
+    ] {
+        assert!(
+            step.contains(required),
+            "missing assisted setup rule: {required}"
+        );
+    }
+}
