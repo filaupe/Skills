@@ -1,5 +1,7 @@
 # DocAtlas 0.8.0-beta.5
 
+- Windows agent-usage imports resolve the database and SQLite sidecars through the verified private directory, so conventional paths support reimport and comparison without weakening link or ACL checks.
+
 - Unicode normalization and segmentation for multilingual lexical retrieval while retaining original evidence and exact identifiers.
 - Per-project consent for persistent document/code indexes. Directory flags and environment variables select storage but no longer authorize it. Separate diagnostic-cache opt-in remains unchanged.
 - Read-only CLI/MCP `setup-status.index_cache` reports `enabled`, `mode`, `reason`, and `cache_dir` without creating consent configuration or altering authorization.

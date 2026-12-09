@@ -596,6 +596,17 @@ fn database(path: &Path, writable: bool) -> Result<Connection, String> {
         windows::open_directory(directory)
             .map_err(|_| "agent usage database requires a private directory")?
     };
+    // Windows returns a verbatim canonical path for the verified directory.
+    // Bind the database and its sidecars to that directory before inspecting
+    // or opening them. Never canonicalize the file itself (it may be a link).
+    #[cfg(windows)]
+    let canonical_path = real_directory.join(
+        path.file_name()
+            .ok_or("invalid agent usage database name")?,
+    );
+    #[cfg(windows)]
+    let path = canonical_path.as_path();
+
     for suffix in ["", "-wal", "-shm", "-journal"] {
         let mut name = path.as_os_str().to_os_string();
         name.push(suffix);

@@ -381,3 +381,73 @@ fn linked_usage_sidecars_are_rejected_before_sqlite_access() {
         "must remain unchanged"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn ordinary_windows_usage_path_supports_reimport_and_comparison() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let plain = root
+        .to_string_lossy()
+        .strip_prefix(r"\\?\")
+        .unwrap()
+        .to_owned();
+    let ordinary = std::path::PathBuf::from(plain);
+    let file = log(
+        &ordinary,
+        "usage.jsonl",
+        &[
+            json!({"type":"thread.started","thread_id":"ordinary-path"}),
+            json!({"type":"turn.started"}),
+            json!({"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":30,"output_tokens":10}}),
+        ],
+    );
+    let project = ordinary.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let execute = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_docatlas"))
+            .current_dir(&project)
+            .env("DOCATLAS_METRICS_DIR", ordinary.join("metrics"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let args = [
+        "usage",
+        "import",
+        "--client",
+        "codex",
+        "--file",
+        file.to_str().unwrap(),
+    ];
+    assert_eq!(parsed(execute(&args))["imported"], true);
+    assert_eq!(parsed(execute(&args))["imported"], false);
+    assert!(execute(&["usage", "compare", "--client", "codex"])
+        .status
+        .success());
+
+    // The normal-path fix must not weaken the checks on SQLite sidecars.
+    let sentinel = ordinary.join("sentinel.txt");
+    fs::write(&sentinel, "unchanged").unwrap();
+    let journal = ordinary.join("metrics/agent/agent-usage-v1.sqlite3-journal");
+    fs::hard_link(&sentinel, &journal).unwrap();
+    assert!(!execute(&args).status.success());
+    assert!(!execute(&["usage", "compare", "--client", "codex"])
+        .status
+        .success());
+    assert_eq!(fs::read_to_string(&sentinel).unwrap(), "unchanged");
+    fs::remove_file(journal).unwrap();
+    assert_eq!(parsed(execute(&args))["imported"], false);
+
+    // A differently cased spelling must not let an output directory escape
+    // the workspace boundary on case-insensitive Windows filesystems.
+    let inside = ordinary.join("PROJECT").join("metrics");
+    let denied = Command::new(env!("CARGO_BIN_EXE_docatlas"))
+        .current_dir(&project)
+        .env("DOCATLAS_METRICS_DIR", &inside)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(!project.join("metrics").exists());
+}

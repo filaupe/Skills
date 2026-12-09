@@ -137,7 +137,7 @@ pub(crate) fn database_path(
             .canonicalize()
             .map_err(|e| e.to_string())?
             .join(dir.strip_prefix(existing).map_err(|e| e.to_string())?);
-        if resolved.starts_with(root) {
+        if crate::scope::link_strip_prefix(&resolved, root).is_some() {
             return Err("metrics directory must be outside the project".into());
         }
     }
