@@ -1,6 +1,6 @@
 [package]
 name = "docatlas"
-version = "0.8.0-beta.4"
+version = "0.8.0-beta.5"
 edition = "2021"
 rust-version = "1.90"
 description = "Native read-only project context and documentation validation for DocAtlas"

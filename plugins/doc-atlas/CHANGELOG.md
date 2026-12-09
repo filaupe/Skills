@@ -1,4 +1,4 @@
-# Unreleased
+# DocAtlas 0.8.0-beta.5
 
 - Unicode normalization and segmentation for multilingual lexical retrieval while retaining original evidence and exact identifiers.
 - Per-project consent for persistent document/code indexes. Directory flags and environment variables select storage but no longer authorize it. Separate diagnostic-cache opt-in remains unchanged.
@@ -9,7 +9,7 @@
 - Client-specific setup status, project MCP configuration, and managed Claude Code guides alongside Codex and Antigravity integration.
 - Shared incremental validation and explicit imports of normalized client-token measurements, separate from context estimates.
 - English repository-owned documentation and reference file names. Former Portuguese reference paths have no aliases; external links must be updated using the mapping in references/migration.md.
-- These source changes do not establish remote publication, installed-client compatibility, or measured real-agent savings. Historical results below retain their original scope.
+- This release does not establish compatibility with every installed agent client or measured real-agent savings. Historical results below retain their original scope.
 
 # DocAtlas 0.8.0-beta.4
 
