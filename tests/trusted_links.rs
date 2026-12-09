@@ -350,3 +350,163 @@ fn applicator_requires_operator_link_root_and_validates_both_roots() {
     assert_eq!(hash(&live), hash(&stage));
     assert!(!stage.join(".reports").exists());
 }
+
+#[test]
+fn conventional_skill_links_are_metadata_only() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("project");
+    let roots = [
+        ".agents/skills",
+        ".claude/skills",
+        ".codex/skills",
+        ".github/skills",
+        ".cursor/skills",
+        ".gemini/skills",
+    ];
+    let mut body = String::new();
+    for prefix in roots {
+        write(
+            &root,
+            &format!("{prefix}/sample/SKILL.md"),
+            "# Skill\n\nHIDDEN-SKILL-731\n\n[Broken](missing.md)",
+        );
+        body.push_str(&format!("\n[Skill](../{prefix}/sample/SKILL.md#skill)\n"));
+    }
+    hub(&root, &body, "");
+    let out = run(&root, "validate", &["--force"]);
+    let validated = report(&out);
+    assert!(out.status.success(), "{validated}");
+    assert_eq!(validated["error_count"], 0);
+    assert_eq!(validated["warning_counts"]["unchecked_anchor"], roots.len());
+    assert_eq!(validated["metrics"]["markdown_read"], 1);
+    assert_eq!(validated["metrics"]["documents_in_scope"], 1);
+    assert_eq!(validated["context"]["link_roots"], json!([]));
+    let setup = report(&run(&root, "setup-status", &[]));
+    assert_eq!(setup["hub_status"], "valid");
+    assert_eq!(setup["restricted_link_count"], 0);
+    assert_eq!(setup["link_roots"], json!([]));
+    for prefix in roots {
+        let file = format!("{prefix}/sample/SKILL.md");
+        let read = run(&root, "section", &["--file", &file]);
+        assert!(!read.status.success());
+        assert!(!String::from_utf8_lossy(&read.stdout).contains("HIDDEN-SKILL-731"));
+        let scope = run(
+            &root,
+            "find",
+            &[
+                "--scope",
+                prefix,
+                "--indexed",
+                "--query",
+                "HIDDEN-SKILL-731",
+            ],
+        );
+        assert!(!scope.status.success());
+    }
+    let found = run(&root, "find", &["--indexed", "--query", "HIDDEN-SKILL-731"]);
+    assert!(!String::from_utf8_lossy(&found.stdout).contains("HIDDEN-SKILL-731\n\n"));
+    assert_eq!(
+        report(&found)["groups"][0]["hits"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn conventional_skill_links_do_not_authorize_other_paths() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("project");
+    for path in [
+        ".agents/skills/sample/SKILL.md",
+        ".agents/skills/sample/.env",
+        ".agents/skills/sample/credentials.json",
+        ".agents/skills/sample/keys/client.pem",
+        ".agents/skills/sample/.git/config",
+        ".agents/skills/sample/target/generated.md",
+        ".agents/skills/sample/private/note.md",
+        ".agents/skills-other/sample/SKILL.md",
+        ".agents/config.md",
+        "nested/.agents/skills/sample/SKILL.md",
+        ".custom/skills/sample/SKILL.md",
+    ] {
+        write(&root, path, "synthetic");
+    }
+    write(temp.path(), "outside/SKILL.md", "synthetic");
+    hub(
+        &root,
+        "[Local](../.agents/skills/sample/SKILL.md)\n\n[Env](../.agents/skills/sample/.env)\n\n[Credential](../.agents/skills/sample/credentials.json)\n\n[Key](../.agents/skills/sample/keys/client.pem)\n\n[Git](../.agents/skills/sample/.git/config)\n\n[Generated](../.agents/skills/sample/target/generated.md)\n\n[Excluded](../.agents/skills/sample/private/note.md)\n\n[Similar](../.agents/skills-other/sample/SKILL.md)\n\n[Config](../.agents/config.md)\n\n[Nested](../nested/.agents/skills/sample/SKILL.md)\n\n[Custom](../.custom/skills/sample/SKILL.md)\n\n[Outside](../../outside/SKILL.md)\n\n[Missing](../.agents/skills/sample/missing.md)\n\n[Directory](../.agents/skills/sample)\n\n[Canceled](../.agents/skills/sample/../sample/SKILL.md)",
+        "| Skill | Canonical | [Skill](../.agents/skills/sample/SKILL.md) |\n",
+    );
+    let out = run(
+        &root,
+        "validate",
+        &["--force", "--exclude", ".agents/skills/sample/private"],
+    );
+    let r = report(&out);
+    assert_eq!(out.status.code(), Some(1), "{r}");
+    let errors = r["errors"].as_array().unwrap();
+    for needle in [
+        "sample/.env",
+        "credentials.json",
+        "client.pem",
+        ".git/config",
+        "target/generated.md",
+        "private/note.md",
+        "skills-other",
+        ".agents/config.md",
+        "nested/.agents",
+        ".custom/skills",
+        "outside/SKILL.md",
+        "missing.md",
+        "sample/../sample",
+    ] {
+        assert!(
+            errors
+                .iter()
+                .any(|e| e["message"].as_str().unwrap().contains(needle)),
+            "{needle}: {r}"
+        );
+    }
+    assert!(
+        errors
+            .iter()
+            .any(|e| e["message"].as_str().unwrap().contains("plain file")),
+        "{r}"
+    );
+    // The same target is allowed as an ordinary link, never as a catalog route.
+    assert!(
+        errors.iter().any(|e| e["message"]
+            .as_str()
+            .unwrap()
+            .contains("excluded path: .agents/skills/sample/SKILL.md")),
+        "{r}"
+    );
+    assert!(r["error_counts"]["restricted_link"].as_u64().unwrap_or(0) >= 4);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn conventional_skill_links_reject_directory_redirects() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("project");
+    let outside = temp.path().join("outside");
+    write(&outside, "SKILL.md", "# Outside");
+    write(&root, ".agents/skills/local/SKILL.md", "# Local");
+    fs::create_dir_all(root.join(".claude")).unwrap();
+    directory_link(&root.join(".agents/skills/redirect"), &outside);
+    directory_link(&root.join(".claude/skills"), &outside);
+    hub(&root, "[Local](../.agents/skills/local/SKILL.md)\n\n[Redirect](../.agents/skills/redirect/SKILL.md)\n\n[Root redirect](../.claude/skills/SKILL.md)", "");
+    let out = run(&root, "validate", &["--force"]);
+    let r = report(&out);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(r["error_count"], 2, "{r}");
+    assert_eq!(r["error_counts"]["broken_link"], 2);
+    assert_eq!(r["error_counts"]["restricted_link"], Value::Null);
+    assert!(r["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["message"].as_str().unwrap().contains("symlink/reparse")));
+}

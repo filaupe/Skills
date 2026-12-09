@@ -576,3 +576,53 @@ fn operator_preserves_malformed_policy_and_checkout() {
     .success());
     assert!(!checkout.exists());
 }
+
+#[test]
+fn conventional_skill_links_require_no_private_policy_and_remain_unreadable() {
+    let temp = TempDir::new().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let root = base.join("project");
+    let config = base.join("profile");
+    fixture(&root);
+    let hub = fs::read_to_string(root.join("docs/README.md"))
+        .unwrap()
+        .replace(
+            "../.reports/run.md#generated",
+            "../.agents/skills/sample/SKILL.md#skill",
+        );
+    fs::write(root.join("docs/README.md"), hub).unwrap();
+    let skill = root.join(".agents/skills/sample/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(
+        &skill,
+        "# Skill\n\nHIDDEN-SKILL-731\n\n[Broken](missing.md)",
+    )
+    .unwrap();
+    let mut session = Session::start(&config, &root);
+    for (tool, args, expected) in [
+        ("audit_docs", json!({}), "0 errors"),
+        (
+            "project_context",
+            json!({"audit_index":"docs/README.md"}),
+            "0 errors",
+        ),
+        ("setup-status", json!({}), "\"hub_status\":\"valid\""),
+    ] {
+        let (err, result) = session.call(tool, args);
+        assert!(!err && result.contains(expected), "{tool}: {result}");
+        assert!(!result.contains("HIDDEN-SKILL-731"));
+    }
+    let (_, result) = session.call("setup-status", json!({}));
+    let status: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(status["link_policy"], "absent");
+    assert_eq!(status["restricted_link_count"], 0);
+    assert!(!config.join("DocAtlas/mcp-link-roots").exists());
+    let (err, result) = session.call(
+        "read_sections",
+        json!({"sections":[{"file":".agents/skills/sample/SKILL.md"}]}),
+    );
+    assert!(err && !result.contains("HIDDEN-SKILL-731"));
+    fs::remove_file(skill).unwrap();
+    let (err, result) = session.call("audit_docs", json!({}));
+    assert!(!err && result.contains("1 errors"), "{result}");
+}

@@ -341,6 +341,46 @@ impl Validator {
                 return None;
             }
         };
+        if !route
+            && !self.is_catalog_link(source, link)
+            && self.project.conventional_skill_link(&target)
+        {
+            // Do not accept a path whose normalization would conceal traversal
+            // through a symlink or a sensitive intermediate component.
+            let checked = match markdown::resolve_trusted_link(source, &link.target) {
+                Ok(Target::Local { path, .. }) if path == target => {
+                    self.probe(Probe::SkillLink(target.clone()))
+                }
+                _ => Err("unsafe traversal in skill link path".into()),
+            };
+            match checked {
+                Ok(true) => {
+                    if !anchor.is_empty() && scope::markdown(&target) {
+                        self.issue(
+                            false,
+                            "unchecked_anchor",
+                            source,
+                            Some(link.line),
+                            format!("anchor in skill link target not checked: {}", link.target),
+                        );
+                    }
+                }
+                Ok(false) | Err(_) => {
+                    let reason = checked
+                        .err()
+                        .unwrap_or_else(|| "skill link must point to a plain file".into());
+                    self.issue(
+                        true,
+                        "broken_link",
+                        source,
+                        Some(link.line),
+                        format!("broken or unsafe link {}: {reason}", link.target),
+                    );
+                }
+            }
+            // Metadata-only, never promote this target to canonical coverage.
+            return None;
+        }
         let is_file = match self.probe(Probe::Metadata(target.clone())) {
             Ok(m) => m,
             Err(e) => {

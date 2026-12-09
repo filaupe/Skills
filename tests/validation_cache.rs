@@ -309,3 +309,27 @@ fn lost_cache_privacy_forces_a_fresh_validation() {
             > 0
     );
 }
+
+#[test]
+fn conventional_skill_link_removal_invalidates_cached_validation() {
+    let temp = TempDir::new().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let root = base.join("project");
+    let cache = base.join("validation");
+    fixture(&root);
+    let skill = root.join(".agents/skills/sample/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, "# Skill\n\nNot documentation inventory").unwrap();
+    fs::write(root.join("docs/a.md"), "---\nid: alpha\ndepends_on: [beta]\n---\n# Alpha\n\n[Skill](../.agents/skills/sample/SKILL.md)\n").unwrap();
+    let initial = agrees_with_force(&root, &cache, &[]);
+    assert_eq!(initial["error_count"], 0, "{initial}");
+    let warm = agrees_with_force(&root, &cache, &[]);
+    assert_eq!(warm["validation_cache"]["mode"], "reused");
+    fs::remove_file(&skill).unwrap();
+    let missing = agrees_with_force(&root, &cache, &[]);
+    assert_eq!(missing["error_counts"]["broken_link"], 1, "{missing}");
+    assert_ne!(missing["validation_cache"]["mode"], "reused");
+    fs::write(&skill, "# Skill").unwrap();
+    let restored = agrees_with_force(&root, &cache, &["--changed"]);
+    assert_eq!(restored["error_count"], 0, "{restored}");
+}

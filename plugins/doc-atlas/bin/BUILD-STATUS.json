@@ -1,54 +1,54 @@
 {
-  "version": "0.8.0-beta.6",
-  "source_commit": "277c318d3e2c80b691792dbfc4176f9e1a6516c6",
+  "version": "0.8.0-beta.7",
+  "source_commit": "08c98f2823077aaaaa65fd9711bd639540c7d496",
   "build_method": "manual_native_windows_and_docker_cross_compile",
   "platforms": [
     {
       "platform": "linux-arm64",
       "target": "aarch64-unknown-linux-musl",
       "path": "linux-arm64/docatlas",
-      "sha256": "c7bba786db040ac0c7b78637c3c37608f9d9b00f8c53ee90bead7095570d940e",
-      "size_bytes": 21275888,
+      "sha256": "ba8876cb7695fc74f4d4c43bc47e43011b3c8f05d1af9f690e0f98a8c3299e54",
+      "size_bytes": 21275936,
       "runtime": "passed_emulated_runtime_smoke"
     },
     {
       "platform": "linux-x64",
       "target": "x86_64-unknown-linux-musl",
       "path": "linux-x64/docatlas",
-      "sha256": "c0d2d0d37f116947ae0748e5f04142ed6e689a9390714e64027f2cf883111d82",
-      "size_bytes": 22918064,
+      "sha256": "ed57c2ad2c10f9575aec3353343c7202e9eb7b3c1fe5a2535f1e1092e1e21730",
+      "size_bytes": 22918128,
       "runtime": "passed_native_tests_and_smoke"
     },
     {
       "platform": "macos-arm64",
       "target": "aarch64-apple-darwin",
       "path": "macos-arm64/docatlas",
-      "sha256": "374784efa9f46ec5a729c94ebb6d3c2e6a0e932cf89f843c292c8d2d42abad85",
-      "size_bytes": 21482976,
+      "sha256": "8956e33a27b7944abfea529ea760c3c56ff03c09a1d90d7eb4f9a890ea64d25f",
+      "size_bytes": 21482992,
       "runtime": "not_executed_cross_compiled"
     },
     {
       "platform": "macos-x64",
       "target": "x86_64-apple-darwin",
       "path": "macos-x64/docatlas",
-      "sha256": "07b107f5fbc0ec07053b8d0cd21cedb36a57a78d6ad1cf87979ceca38aac4a16",
-      "size_bytes": 22408788,
+      "sha256": "05087b4328b0fd01f5d2051701b43ac5558786cf997b75ebccf4add1587d5840",
+      "size_bytes": 22408828,
       "runtime": "not_executed_cross_compiled"
     },
     {
       "platform": "windows-arm64",
       "target": "aarch64-pc-windows-gnullvm",
       "path": "windows-arm64/docatlas.exe",
-      "sha256": "7eda6a3f823f51b4fdcf36ef3ff2fcc64ae8f9df96a1d658c87d0f9d5665d5c2",
-      "size_bytes": 20774912,
+      "sha256": "702454f7078d9844f0733e4f97060ff3f0b6e1090bd1ed5ab7f264bbd4189ad1",
+      "size_bytes": 20775936,
       "runtime": "not_executed_cross_compiled"
     },
     {
       "platform": "windows-x64",
       "target": "x86_64-pc-windows-msvc",
       "path": "windows-x64/docatlas.exe",
-      "sha256": "2b0e9ee46a50dcd4a9a4567b672e8fff8ef483b7a176ed3d900018c3bcaff43f",
-      "size_bytes": 24666624,
+      "sha256": "0fdc4b60711dfbe8708a03b12ffffb3d13559b9c1b28b03aa38a07b11266c136",
+      "size_bytes": 24667648,
       "runtime": "passed_native_tests_and_smoke"
     }
   ]
