@@ -1,3 +1,9 @@
+# DocAtlas 0.8.0-beta.7
+
+- Automatically verify ordinary links to plain files in a fixed set of conventional project-root skill directories. The check is metadata-only, does not grant content access or create consent, and respects exclusions, sensitive paths, traversal, symlinks/reparse points, and catalog restrictions. Other link roots retain the existing explicit policy.
+- Validation-cache revision 3 rechecks skill link targets; old diagnostic snapshots are not reused under the new semantics.
+- Assisted setup no longer proposes a policy grant merely because the policy is absent when conventional skill links already pass validation.
+
 # DocAtlas 0.8.0-beta.6
 
 - Full setup resolves optional project index-cache consent before the documentation fast exit, including already-current projects. The agent requests approval only when needed, runs and verifies the CLI grant, and respects declined or revoked consent.

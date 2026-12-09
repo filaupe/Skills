@@ -190,6 +190,23 @@ pub(crate) fn link_strip_prefix<'a>(path: &'a Path, prefix: &Path) -> Option<&'a
     path.strip_prefix(prefix).ok()
 }
 
+// Exact, project-root-relative conventions only. This list authorizes
+// metadata checks for ordinary links, never project discovery or reading.
+const CONVENTIONAL_SKILL_ROOTS: &[&str] = &[
+    ".agents/skills",
+    ".claude/skills",
+    ".codex/skills",
+    ".github/skills",
+    ".cursor/skills",
+    ".gemini/skills",
+];
+
+fn conventional_skill_suffix(path: &Path) -> Option<&Path> {
+    CONVENTIONAL_SKILL_ROOTS
+        .iter()
+        .find_map(|root| path.strip_prefix(Path::new(root)).ok())
+}
+
 fn excluded_link_path(project: &Project, path: &Path) -> bool {
     project
         .exclusions()
@@ -451,6 +468,32 @@ impl Project {
 
     pub fn is_excluded(&self, path: &Path) -> bool {
         blocked(path) || self.excludes.iter().any(|p| path.starts_with(p))
+    }
+
+    pub(crate) fn conventional_skill_link(&self, path: &Path) -> bool {
+        conventional_skill_suffix(path).is_some()
+    }
+
+    // This exception is only for validation of ordinary local links. Do not
+    // call Project::read or change blocked(), metadata(), or inventory().
+    pub(crate) fn check_conventional_skill_link(&self, path: &Path) -> Result<bool, String> {
+        let path = relative(path)?;
+        let suffix = conventional_skill_suffix(&path).ok_or("not a conventional skill link")?;
+        if blocked(suffix) || in_archive(suffix) || excluded_link_path(self, &path) {
+            return Err("excluded skill link path".into());
+        }
+        let logical = self.root.join(&path);
+        if !plain_link_metadata(&logical, false)?.is_some_and(|metadata| metadata.is_file()) {
+            return Err("skill link must point to a plain file".into());
+        }
+        let resolved = logical.canonicalize().map_err(|e| e.to_string())?;
+        if !link_strip_prefix(&resolved, &logical).is_some_and(|rest| rest.as_os_str().is_empty())
+            || link_strip_prefix(&resolved, &self.root)
+                .is_none_or(|relative| excluded_link_path(self, relative))
+        {
+            return Err("skill link target redirected from its project path".into());
+        }
+        Ok(true)
     }
 
     // Report a policy restriction without probing a blocked target. Never

@@ -8,7 +8,7 @@ Use local tools for large datasets and the model for semantic decisions. All exa
 - Current project: `docatlas setup-status --root . --use-link-policy` or MCP `setup-status`; specify the client when relevant. `up_to_date` ends documentation work without further reads; full setup must first resolve the optional project cache consent step in [the setup skill](../skills/doc-atlas-setup/SKILL.md). Existing consent needs no second approval; do not repeat validation after a cache-only grant. `needs_setup` identifies items to review. `blocked` identifies a conflict or state requiring inspection before changes. If unavailable, check the guide and README, then use `docatlas validate --root . --index docs/README.md --summary` for schema and structure.
 - Legacy or large project: do not print the entire hub. The table inspector identifies headings, ranges, counts, and schema without reproducing rows. Actual structure may require agent decisions.
 
-For `restricted_link` findings, consult the [private policy](mcp.md#restricted-links-and-private-project-policy) before transforming documents. Missing consent does not prove a broken link.
+For `restricted_link` findings, consult the [private policy](mcp.md#restricted-links-and-private-project-policy) before transforming documents. Missing consent does not prove a broken link. Conventional local skill links are validated automatically; do not ask for a policy grant merely because the policy is absent.
 
 ## Complete report outside context
 

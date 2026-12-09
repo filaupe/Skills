@@ -14,7 +14,7 @@ use std::{
 
 const FORMAT: &str = "docatlas-validation-v1";
 // Bump when parser or validation semantics change without a storage format change.
-const VALIDATOR_REVISION: u32 = 2;
+const VALIDATOR_REVISION: u32 = 3;
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Default)]
@@ -66,6 +66,7 @@ pub(crate) fn inventory(
 pub(crate) enum Probe {
     Metadata(PathBuf),
     Trusted(PathBuf),
+    SkillLink(PathBuf),
     Exists(PathBuf),
 }
 
@@ -78,6 +79,7 @@ impl Probe {
         match self {
             Self::Metadata(path) => project.metadata(path).map(|m| m.is_file()),
             Self::Trusted(path) => roots.check(project, path).transpose().map(|v| v.is_some()),
+            Self::SkillLink(path) => project.check_conventional_skill_link(path),
             Self::Exists(path) => Ok(project.root.join(path).exists()),
         }
     }
