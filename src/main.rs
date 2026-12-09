@@ -12,6 +12,7 @@ mod brief;
 mod code;
 mod codex_usage;
 mod find;
+mod index_cache;
 mod intent;
 mod knowledge;
 mod knowledge_bench;
@@ -25,7 +26,9 @@ mod retrieve;
 mod scope;
 mod setup_review;
 mod setup_status;
+mod usage;
 mod validate;
+mod validation_cache;
 mod validation_delta;
 
 use clap::{Args, Parser, Subcommand};
@@ -108,10 +111,22 @@ enum LinkPolicyCommand {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
+    /// Manage private document and symbol index persistence.
+    Cache {
+        #[command(flatten)]
+        selection: index_cache::Selection,
+        #[command(subcommand)]
+        action: index_cache::Command,
+    },
     /// Show historical local usage, latency, cache and estimated context reduction.
     Stats(metrics::StatsArgs),
     /// Estimate context reduction against full evidence-file reads.
     Gain(metrics::StatsArgs),
+    /// Import and compare explicitly selected agent usage records.
+    Usage {
+        #[command(subcommand)]
+        action: usage::Command,
+    },
     /// Manage private, project-bound MCP link-validation consent.
     LinkPolicy {
         #[command(subcommand)]
@@ -119,6 +134,8 @@ enum Commands {
     },
     /// Check DocAtlas adoption status without changing the project.
     SetupStatus {
+        #[arg(long, value_parser = ["codex", "claude", "antigravity"])]
+        client: Option<String>,
         #[arg(long, default_value = ".")]
         root: PathBuf,
         /// Hub path; defaults to the managed AGENTS.md link or docs/README.md.
@@ -136,6 +153,10 @@ enum Commands {
     },
     /// Validate a documentation hub, index coverage, links, anchors and metadata.
     Validate {
+        #[arg(long, conflicts_with = "changed")]
+        force: bool,
+        #[arg(long)]
+        changed: bool,
         #[command(flatten)]
         scope: ScopeArgs,
         #[arg(long, default_value = "docs/README.md")]
@@ -241,7 +262,7 @@ enum Commands {
         /// Use section-level BM25 instead of the one-shot lexical scan.
         #[arg(long)]
         indexed: bool,
-        /// Host-owned absolute cache directory outside the project (opt-in).
+        /// Select a private cache directory; project consent is still required.
         #[arg(long, requires = "indexed")]
         cache_dir: Option<PathBuf>,
         /// Maximum related documents per query (one-hop; requires --indexed).
@@ -305,7 +326,7 @@ enum Commands {
         #[arg(
             long,
             conflicts_with = "anchor",
-            help = "Heading title, accent/case insensitive; ambiguous titles are rejected"
+            help = "Heading title, canonical Unicode and case insensitive; ambiguous titles are rejected"
         )]
         heading: Option<String>,
         #[arg(long)]
@@ -370,7 +391,7 @@ enum Commands {
         /// Use the legacy scan for retrieval; intended for comparisons and fallback.
         #[arg(long)]
         scan: bool,
-        /// Optional trusted absolute cache directory outside the workspace.
+        /// Select an external private cache directory; this does not grant consent.
         #[arg(long)]
         cache_dir: Option<PathBuf>,
     },
@@ -430,6 +451,15 @@ fn execute(cli: Cli) -> Result<u8, String> {
     let json = cli.json;
     let gain = matches!(&cli.command, Commands::Gain(_));
     match cli.command {
+        Commands::Cache { selection, action } => {
+            emit(&index_cache::run(selection, action)?, pretty)?;
+            Ok(0)
+        }
+        Commands::Usage { action } => {
+            let report = usage::run(action)?;
+            emit(&report, pretty)?;
+            Ok(0)
+        }
         Commands::Stats(args) | Commands::Gain(args) => {
             let report = metrics::report(&args)?;
             if json || pretty {
@@ -472,6 +502,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             Ok(0)
         }
         Commands::SetupStatus {
+            client,
             root,
             index,
             scope,
@@ -484,15 +515,32 @@ fn execute(cli: Cli) -> Result<u8, String> {
                     index.as_deref(),
                     &scope,
                     &mcp_link_policy::LinkPolicy::for_workspace(&root)?,
+                    None,
+                    client.as_deref(),
                 )?
             } else {
-                setup_status::check_with_link_roots(&root, index.as_deref(), &scope, &link_root)?
+                setup_status::check_with_link_roots(
+                    &root,
+                    index.as_deref(),
+                    &scope,
+                    &link_root,
+                    client.as_deref(),
+                )?
             };
+            let report = if let Some(client) = client {
+                setup_status::client_status(&root, report, &client)?
+            } else {
+                report
+            };
+            let mut report = report;
+            report["index_cache"] = index_cache::status(&root, index_cache::override_path(None));
             metrics::setup_status(&report);
             emit(&report, pretty)?;
             Ok(0)
         }
         Commands::Validate {
+            force,
+            changed,
             scope,
             index,
             link_root,
@@ -529,6 +577,13 @@ fn execute(cli: Cli) -> Result<u8, String> {
             };
             let mut report = validate::Validator::new(project, hub, limits, allow_legacy)
                 .with_link_roots(link_roots)
+                .with_mode(if force {
+                    validate::Mode::Force
+                } else if changed {
+                    validate::Mode::Changed
+                } else {
+                    validate::Mode::Auto
+                })
                 .run();
             if let Some(path) = baseline {
                 validation_delta::compare(&path, &mut report)?;
@@ -537,6 +592,9 @@ fn execute(cli: Cli) -> Result<u8, String> {
             if summary || report_file.is_some() {
                 let mut result = setup_review::diagnostics(&report, None, "all", None, 0, 0)?;
                 result["link_roots"] = json!(report.context.link_roots);
+                if let Some(cache) = &report.validation_cache {
+                    result["validation_cache"] = json!(cache);
+                }
                 if let Some(path) = report_file {
                     let bytes = setup_review::export_json(&scope.root, &path, &report)?;
                     result["artifact_saved"] = json!(true);
@@ -734,6 +792,9 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 metrics::find_result(&result.result);
                 let code = if result.result.incomplete { 1 } else { 0 };
                 if brief {
+                    if let Some(note) = &result.index.cache_note {
+                        metric_println!("[{note}]");
+                    }
                     brief::find(&result.result);
                 } else {
                     emit(&result, pretty)?;
@@ -1024,7 +1085,27 @@ fn execute(cli: Cli) -> Result<u8, String> {
     }
 }
 
+#[cfg(all(windows, debug_assertions))]
 fn main() -> ExitCode {
+    // Unoptimized Clap builders exceed the default Windows executable stack.
+    match std::thread::Builder::new()
+        .stack_size(4 * 1024 * 1024)
+        .spawn(run_cli)
+    {
+        Ok(cli) => cli.join().unwrap_or(ExitCode::FAILURE),
+        Err(e) => {
+            eprintln!("unable to start CLI: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(all(windows, debug_assertions)))]
+fn main() -> ExitCode {
+    run_cli()
+}
+
+fn run_cli() -> ExitCode {
     let cli = Cli::parse();
     let tracked = match &cli.command {
         Commands::SetupStatus { root, .. } => Some((root, "setup-status")),

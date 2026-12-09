@@ -4,13 +4,14 @@ use super::{
     identifier, parse, supported, LocateReport, Located, LocatedGroup, Symbol, SymbolChoice,
 };
 use crate::scope::{self, Project};
-use fs2::FileExt;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::fs::OpenOptions;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -29,7 +30,8 @@ const MAX_JOURNAL_BYTES: usize = 8 * 1024 * 1024;
 const MAX_JOURNAL_RECORDS: usize = 32;
 const MAX_DELTA_FILES: usize = 512;
 const CHECKSUM_BYTES: usize = 32;
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
+const CACHE_REFRESH_REQUIRED: &str = "persistent symbol index needs a refresh";
 const CSHARP_AST_REVISION: u32 = 1;
 
 #[derive(Debug, Default, Clone, Serialize)]
@@ -120,8 +122,23 @@ struct Snapshot<E> {
     key: String,
     #[serde(default)]
     revision: u64,
+    #[serde(default)]
+    checksum: Option<[u8; 32]>,
     entries: E,
 }
+
+fn snapshot_checksum<E: Serialize>(
+    format: u32,
+    key: &str,
+    revision: u64,
+    entries: &E,
+) -> Result<[u8; 32], String> {
+    let mut digest = Sha256::new();
+    serde_json::to_writer(&mut digest, &(format, key, revision, entries))
+        .map_err(|e| e.to_string())?;
+    Ok(digest.finalize().into())
+}
+
 #[derive(Serialize, Deserialize)]
 struct Delta<E> {
     key: String,
@@ -152,41 +169,19 @@ struct Disk {
     revision: u64,
     journal_bytes: usize,
     ready: bool,
-    _lock: File,
+    lock: Option<File>,
+    writable: bool,
 }
 
-fn plain(p: &Path, dir: bool) -> Result<(), String> {
-    let m = fs::symlink_metadata(p).map_err(|e| e.to_string())?;
-    if scope::unsafe_metadata(&m) || (if dir { !m.is_dir() } else { !m.is_file() }) {
-        return Err("unsafe symbol cache entry".into());
-    }
-    Ok(())
-}
 impl Disk {
+    #[cfg(test)]
     fn open(base: &Path, project: &Project) -> Result<Self, String> {
-        if !base.is_absolute()
-            || base
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir))
-        {
-            return Err("cache directory must be an absolute host path".into());
-        }
-        let mut ancestor = base;
-        let mut suffix = Vec::new();
-        while !ancestor.exists() {
-            suffix.push(ancestor.file_name().ok_or("invalid cache path")?.to_owned());
-            ancestor = ancestor.parent().ok_or("invalid cache path")?;
-        }
-        let mut base = ancestor.canonicalize().map_err(|e| e.to_string())?;
-        for part in suffix.iter().rev() {
-            base.push(part);
-        }
-        if base.starts_with(&project.root) {
-            return Err("symbol cache must be outside the project".into());
-        }
-        fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+        Self::open_mode(base, project, true)
+    }
+
+    fn open_mode(base: &Path, project: &Project, write: bool) -> Result<Self, String> {
         let base = base.canonicalize().map_err(|e| e.to_string())?;
-        if base.starts_with(&project.root) {
+        if scope::link_strip_prefix(&base, &project.root).is_some() {
             return Err("symbol cache must be outside the project".into());
         }
         let mut hash = Sha256::new();
@@ -194,46 +189,8 @@ impl Disk {
         hash.update(serde_json::to_vec(project).map_err(|e| e.to_string())?);
         let key = format!("{:x}", hash.finalize());
         let dir = base.join(format!("docatlas-symbols-v{FORMAT}-{key}"));
-        if !dir.exists() {
-            #[allow(unused_mut)]
-            let mut b = fs::DirBuilder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                b.mode(0o700);
-            }
-            match b.create(&dir) {
-                Ok(()) => (),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        plain(&dir, true)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if fs::metadata(&dir)
-                .map_err(|e| e.to_string())?
-                .permissions()
-                .mode()
-                & 0o077
-                != 0
-            {
-                return Err("symbol cache directory must be private".into());
-            }
-        }
-        let p = dir.join("session.lock");
-        if fs::symlink_metadata(&p).is_ok() {
-            plain(&p, false)?;
-        }
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(p)
-            .map_err(|e| e.to_string())?;
-        FileExt::try_lock_exclusive(&lock).map_err(|_| "symbol cache already in use".to_owned())?;
+        crate::index_cache::private_directory(&dir, write)?;
+        let lock = crate::index_cache::lock_file(&dir.join("index.lock"), write, write)?;
         let mut records = BTreeSet::new();
         for item in fs::read_dir(&dir).map_err(|e| e.to_string())? {
             let name = item.map_err(|e| e.to_string())?.file_name();
@@ -261,7 +218,8 @@ impl Disk {
             revision: 0,
             journal_bytes: 0,
             ready: false,
-            _lock: lock,
+            lock: Some(lock),
+            writable: write,
         })
     }
 
@@ -276,7 +234,7 @@ impl Disk {
         {
             return Ok(BTreeMap::new());
         }
-        plain(&p, false)?;
+        crate::index_cache::check_file(&p)?;
         if fs::metadata(&p).map_err(|e| e.to_string())?.len() > MAX_SNAPSHOT {
             return Err("symbol snapshot too large".into());
         }
@@ -286,13 +244,16 @@ impl Disk {
         if s.format != FORMAT || s.key != self.key || s.entries.len() > MAX_FILES {
             return Err("symbol snapshot key/format mismatch".into());
         }
+        if s.checksum != Some(snapshot_checksum(s.format, &s.key, s.revision, &s.entries)?) {
+            return Err("invalid symbol snapshot checksum".into());
+        }
         self.revision = s.revision;
         for &id in self.records.iter().filter(|&&id| id > s.revision) {
             if self.revision.checked_add(1) != Some(id) {
                 return Err("symbol journal has missing records".into());
             }
             let p = self.record_path(id);
-            plain(&p, false)?;
+            crate::index_cache::check_file(&p)?;
             let available = MAX_JOURNAL_BYTES - self.journal_bytes;
             let mut bytes = Vec::new();
             File::open(p)
@@ -440,6 +401,7 @@ impl Disk {
                 format: FORMAT,
                 key: self.key.clone(),
                 revision,
+                checksum: Some(snapshot_checksum(FORMAT, &self.key, revision, entries)?),
                 entries,
             },
         )
@@ -811,6 +773,9 @@ pub struct SymbolIndex {
     disk: Option<Disk>,
     restored: usize,
     note: Option<String>,
+    cache_dir: Option<PathBuf>,
+    #[cfg(test)]
+    test_cache: bool,
 }
 impl SymbolIndex {
     pub fn new(project: Project, cache_dir: Option<&Path>) -> Result<Self, String> {
@@ -818,31 +783,34 @@ impl SymbolIndex {
             .num_threads(std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 8)))
             .build()
             .map_err(|e| e.to_string())?;
-        let mut s = Self {
+        Ok(Self {
             project,
             entries: BTreeMap::new(),
             pool,
             disk: None,
             restored: 0,
             note: None,
-        };
-        if let Some(base) = cache_dir {
-            match Disk::open(base, &s.project) {
-                Ok(mut disk) => {
-                    match disk.load(&s.project) {
-                        Ok(e) => {
-                            s.restored = e.len();
-                            s.entries = e;
-                        }
-                        Err(_) => s.note = Some("symbol snapshot rejected; rebuilding".into()),
-                    }
-                    s.disk = Some(disk);
-                }
-                Err(e) => s.note = Some(e),
-            }
-        }
-        Ok(s)
+            cache_dir: cache_dir.map(Path::to_path_buf),
+            #[cfg(test)]
+            test_cache: false,
+        })
     }
+
+    #[cfg(test)]
+    fn with_test_cache(project: Project, path: &Path) -> Result<Self, String> {
+        let mut index = Self::new(project, Some(path))?;
+        index.test_cache = true;
+        Ok(index)
+    }
+
+    fn use_disk(&mut self, base: &Path, write: bool) -> Result<(), String> {
+        let mut disk = Disk::open_mode(base, &self.project, write)?;
+        self.entries = disk.load(&self.project)?;
+        self.restored = self.entries.len();
+        self.disk = Some(disk);
+        Ok(())
+    }
+
     pub fn project(&self) -> &Project {
         &self.project
     }
@@ -922,8 +890,61 @@ impl SymbolIndex {
             .iter()
             .map(|q| selection(&self.project, q))
             .collect::<Result<Vec<_>, _>>()?;
+        self.disk.take();
+        self.note = None;
+        if queries.iter().all(|q| q.file.is_some()) {
+            return self.locate_index(names, limit, &queries, true);
+        }
+        // The consent lease also prevents cleanup or revocation during an operation.
+        let authorization =
+            crate::index_cache::authorized(&self.project, self.cache_dir.as_deref());
+        let mut note = None;
+        let lease = match authorization {
+            Ok(lease) => lease,
+            Err(error) => {
+                note = Some(error);
+                None
+            }
+        };
+        let base = lease.as_ref().map(|lease| lease.directory.clone());
+        #[cfg(test)]
+        let base = if self.test_cache {
+            self.cache_dir.clone()
+        } else {
+            base
+        };
+        if let Some(base) = base {
+            let mut update = |write| {
+                self.use_disk(&base, write)?;
+                let result = self.locate_index(names, limit, &queries, false);
+                self.disk.as_mut().expect("disk opened").lock.take();
+                result
+            };
+            match update(false).or_else(|_| update(true)) {
+                Ok(report) => return Ok(report),
+                Err(error) => {
+                    self.disk.take();
+                    self.restored = 0;
+                    self.entries.clear();
+                    note = Some(error);
+                }
+            }
+        }
+        if note.is_none() {
+            note = Some("symbol cache requires consent for this project".into());
+        }
+        self.note = note.map(|e| format!("symbol cache unavailable; using memory: {e}"));
+        self.locate_index(names, limit, &queries, false)
+    }
+
+    fn locate_index(
+        &mut self,
+        names: &[String],
+        limit: usize,
+        queries: &[Selection],
+        targeted: bool,
+    ) -> Result<LocateReport, String> {
         let start = Instant::now();
-        let targeted = queries.iter().all(|q| q.file.is_some());
         let (paths, mut incomplete) = if targeted {
             let requested = queries
                 .iter()
@@ -1053,11 +1074,12 @@ impl SymbolIndex {
             if let Some(disk) = &mut self.disk {
                 changed.extend(prior.into_keys());
                 if !changed.is_empty() || !disk.ready {
-                    if let Err(e) = disk.save(&self.entries, &changed) {
-                        stats.cache_note = Some(format!("symbol cache not saved: {e}"));
-                    } else {
-                        self.note = None;
+                    if !disk.writable {
+                        return Err(CACHE_REFRESH_REQUIRED.into());
                     }
+                    disk.save(&self.entries, &changed)
+                        .map_err(|e| format!("symbol cache not saved: {e}"))?;
+                    self.note = None;
                 }
             }
         }
@@ -1200,12 +1222,12 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         put(d.path(), "src/a.py", "def CacheSymbol(): return 1\n");
         {
-            let mut idx = SymbolIndex::new(project(d.path()), Some(cache.path())).unwrap();
+            let mut idx = SymbolIndex::with_test_cache(project(d.path()), cache.path()).unwrap();
             let r = idx.locate(&name("CacheSymbol"), 1).unwrap();
             assert!(r.index.persistent);
             assert_eq!(r.index.parsed, 1);
         }
-        let mut idx = SymbolIndex::new(project(d.path()), Some(cache.path())).unwrap();
+        let mut idx = SymbolIndex::with_test_cache(project(d.path()), cache.path()).unwrap();
         let r = idx.locate(&name("CacheSymbol"), 1).unwrap();
         assert_eq!(r.index.restored, 1);
         assert_eq!(r.index.parsed, 0);
@@ -1215,7 +1237,7 @@ mod tests {
         assert_eq!(r.index.reindexed, 1);
         assert!(r.groups[0].hits[0].excerpt.contains("2"));
         let other = tempfile::tempdir().unwrap();
-        let mut idx = SymbolIndex::new(project(other.path()), Some(cache.path())).unwrap();
+        let mut idx = SymbolIndex::with_test_cache(project(other.path()), cache.path()).unwrap();
         assert!(idx.locate(&name("CacheSymbol"), 1).unwrap().groups[0]
             .hits
             .is_empty());
@@ -1240,7 +1262,7 @@ mod tests {
         put(root.path(), "src/other.py", "def Stable(): return 1\n");
         let names = ["Policy.InvoiceRetryLimit", "Stable"].map(str::to_owned);
         let snapshot = {
-            let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+            let mut idx = SymbolIndex::with_test_cache(project(root.path()), cache.path()).unwrap();
             assert_eq!(idx.locate(&names, 1).unwrap().index.parsed, 2);
             idx.disk.as_ref().unwrap().dir.join("symbols.json")
         };
@@ -1260,11 +1282,20 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .retain(|symbol| symbol["kind"] == "class");
+        let decoded: Snapshot<BTreeMap<PathBuf, Entry>> =
+            serde_json::from_value(legacy.clone()).unwrap();
+        legacy["checksum"] = serde_json::json!(snapshot_checksum(
+            decoded.format,
+            &decoded.key,
+            decoded.revision,
+            &decoded.entries
+        )
+        .unwrap());
         let legacy = serde_json::to_vec(&legacy).unwrap();
         fs::write(&snapshot, &legacy).unwrap();
 
         for expected_parses in [1, 0] {
-            let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+            let mut idx = SymbolIndex::with_test_cache(project(root.path()), cache.path()).unwrap();
             let report = idx.locate(&names, 1).unwrap();
             assert_eq!(report.index.restored, 2);
             assert_eq!(report.index.reindexed, 0);
@@ -1285,7 +1316,7 @@ mod tests {
         put(root.path(), "b.py", "def Removed(): return 9\n");
         put(root.path(), "c.py", "def Stable(): return 5\n");
         let names = ["Before", "After", "Removed", "Stable"].map(str::to_owned);
-        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        let mut idx = SymbolIndex::with_test_cache(project(root.path()), cache.path()).unwrap();
         assert_eq!(idx.locate(&names, 1).unwrap().index.parsed, 3);
         let snapshot = idx.disk.as_ref().unwrap().dir.join("symbols.json");
         let original = fs::read(&snapshot).unwrap();
@@ -1305,7 +1336,7 @@ mod tests {
         assert!(delta.entries[Path::new("b.py")].is_none());
         drop(idx);
 
-        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        let mut idx = SymbolIndex::with_test_cache(project(root.path()), cache.path()).unwrap();
         let r = idx.locate(&names, 1).unwrap();
         assert_eq!(r.index.restored, 2);
         assert_eq!(r.index.reindexed, 0);
@@ -1321,7 +1352,7 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         let names = name("Cached");
         put(root.path(), "a.py", "def Cached(): return 0\n");
-        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        let mut idx = SymbolIndex::with_test_cache(project(root.path()), cache.path()).unwrap();
         idx.locate(&names, 1).unwrap();
         let disk = idx.disk.as_ref().unwrap();
         let snapshot = disk.dir.join("symbols.json");
@@ -1332,10 +1363,11 @@ mod tests {
         fs::write(&snapshot, serde_json::to_vec(&legacy).unwrap()).unwrap();
         drop(idx);
 
-        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        let mut idx = SymbolIndex::with_test_cache(project(root.path()), cache.path()).unwrap();
         assert_eq!(idx.locate(&names, 1).unwrap().index.restored, 1);
-        let contender = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
-        assert!(contender.disk.is_none());
+        let mut contender =
+            SymbolIndex::with_test_cache(project(root.path()), cache.path()).unwrap();
+        assert_eq!(contender.locate(&names, 1).unwrap().index.restored, 1);
         for n in 1..=MAX_JOURNAL_RECORDS {
             put(root.path(), "a.py", &format!("def Cached(): return {n}\n"));
             idx.locate(&names, 1).unwrap();
@@ -1352,19 +1384,19 @@ mod tests {
         fs::write(first_record, stale).unwrap();
         drop(idx);
 
-        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        let mut idx = SymbolIndex::with_test_cache(project(root.path()), cache.path()).unwrap();
         let r = idx.locate(&names, 1).unwrap();
         assert_eq!(r.index.restored, 1);
         assert_eq!(r.index.reindexed, 0);
         assert!(r.groups[0].hits[0].excerpt.contains("852"));
     }
     #[test]
-    fn damaged_journal_rebuilds_from_sources() {
+    fn damaged_journal_falls_back_then_recovers_after_removal() {
         let root = tempfile::tempdir().unwrap();
         let cache = tempfile::tempdir().unwrap();
         let names = name("Cached");
         put(root.path(), "a.py", "def Cached(): return 1\n");
-        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        let mut idx = SymbolIndex::with_test_cache(project(root.path()), cache.path()).unwrap();
         idx.locate(&names, 1).unwrap();
         put(root.path(), "a.py", "def Cached(): return 2\n");
         idx.locate(&names, 1).unwrap();
@@ -1374,16 +1406,18 @@ mod tests {
         fs::write(&record, bytes).unwrap();
         drop(idx);
 
-        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        let mut idx = SymbolIndex::with_test_cache(project(root.path()), cache.path()).unwrap();
         let r = idx.locate(&names, 1).unwrap();
         assert_eq!(r.index.restored, 0);
         assert_eq!(r.index.reindexed, 1);
-        assert!(r.index.cache_note.unwrap().contains("rebuilding"));
+        assert!(!r.index.persistent);
+        assert!(r.index.cache_note.unwrap().contains("using memory"));
         assert!(r.groups[0].hits[0].excerpt.contains("return 2"));
-        assert!(!record.exists());
+        assert!(record.exists());
         drop(idx);
-
-        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        fs::remove_file(record).unwrap();
+        let mut idx = SymbolIndex::with_test_cache(project(root.path()), cache.path()).unwrap();
+        assert_eq!(idx.locate(&names, 1).unwrap().index.reindexed, 1);
         assert_eq!(idx.locate(&names, 1).unwrap().index.restored, 1);
     }
     #[test]
@@ -1392,19 +1426,26 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         let names = name("Cached");
         put(root.path(), "a.py", "def Cached(): return 1\n");
-        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        let mut idx = SymbolIndex::with_test_cache(project(root.path()), cache.path()).unwrap();
         idx.locate(&names, 1).unwrap();
-        // A directory at the destination makes the atomic replacement fail.
-        let blocked = idx.disk.as_ref().unwrap().record_path(1);
+        drop(idx);
+        let mut disk = Disk::open(cache.path(), &project(root.path())).unwrap();
+        disk.load(&project(root.path())).unwrap();
+        // Inject a collision after the writer has reopened the latest generation.
+        let blocked = disk.record_path(1);
         fs::create_dir(&blocked).unwrap();
         put(root.path(), "a.py", "def Cached(): return 2\n");
-        let r = idx.locate(&names, 1).unwrap();
-        assert!(r.index.cache_note.unwrap().contains("not saved"));
-        assert!(r.groups[0].hits[0].excerpt.contains("return 2"));
-        assert_eq!(idx.locate(&names, 1).unwrap().index.reindexed, 0);
-        drop(idx);
+        let mut memory = SymbolIndex::new(project(root.path()), None).unwrap();
+        let report = memory.locate(&names, 1).unwrap();
+        assert!(report.groups[0].hits[0].excerpt.contains("return 2"));
+        let changed = BTreeSet::from([PathBuf::from("a.py")]);
+        assert!(disk.save(&memory.entries, &changed).is_err());
+        assert!(!disk.ready);
+        fs::remove_dir(blocked).unwrap();
+        disk.save(&memory.entries, &changed).unwrap();
+        drop(disk);
 
-        let mut idx = SymbolIndex::new(project(root.path()), Some(cache.path())).unwrap();
+        let mut idx = SymbolIndex::with_test_cache(project(root.path()), cache.path()).unwrap();
         let r = idx.locate(&names, 1).unwrap();
         assert_eq!(r.index.restored, 1);
         assert_eq!(r.index.reindexed, 0);

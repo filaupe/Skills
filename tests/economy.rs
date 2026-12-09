@@ -180,6 +180,19 @@ fn host_opt_in_cache_restores_and_checks_changed_content() {
     let root = fixture(&base);
     let store = base.join("metrics");
     let cache = base.join("cache");
+    let config = base.join("policy");
+    let enabled = Command::new(env!("CARGO_BIN_EXE_docatlas"))
+        .current_dir(&root)
+        .env("DOCATLAS_CACHE_CONFIG_DIR", &config)
+        .env("DOCATLAS_CACHE_DIR", &cache)
+        .args(["cache", "enable", "--yes"])
+        .output()
+        .unwrap();
+    assert!(
+        enabled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&enabled.stderr)
+    );
     let call = |query: &str| {
         good(
             Command::new(env!("CARGO_BIN_EXE_docatlas"))
@@ -187,6 +200,7 @@ fn host_opt_in_cache_restores_and_checks_changed_content() {
                 .env("DOCATLAS_METRICS", "1")
                 .env("DOCATLAS_METRICS_DIR", &store)
                 .env("DOCATLAS_CACHE_DIR", &cache)
+                .env("DOCATLAS_CACHE_CONFIG_DIR", &config)
                 .args(["context", "--query", query])
                 .output()
                 .unwrap(),
@@ -285,4 +299,28 @@ fn artifact_export_preserves_full_data_and_only_returns_summary() {
     assert!(!denied_path.exists());
     let r = good(run(&root, &store, &["stats", "--json"]));
     assert!(r["total"]["artifact_bytes"].as_u64().unwrap() > 0, "{r}");
+}
+
+#[test]
+fn ambiguous_evidence_remains_excluded_from_strict_gain() {
+    let temp = TempDir::new().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let root = fixture(&base);
+    let store = base.join("metrics");
+    for (name, marker) in [("tie-a.md", "TIE-100"), ("tie-b.md", "TIE-101")] {
+        fs::write(
+            root.join("docs").join(name),
+            format!("# Queue\nQueue policy {marker}\n"),
+        )
+        .unwrap();
+    }
+    let result = good(run(&root, &store, &["context", "--query", "queue policy"]));
+    let text = result["text"].as_str().unwrap();
+    assert!(text.contains("[match: ambiguous]"), "{text}");
+    let result = good(run(&root, &store, &["gain", "--json"]));
+    assert_eq!(result["total"]["comparable_calls"], 0, "{result}");
+    assert_eq!(
+        result["total"]["limit_reasons"]["partial_match"], 1,
+        "{result}"
+    );
 }

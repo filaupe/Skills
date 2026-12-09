@@ -4,6 +4,22 @@ set -eu
 apply=false
 install_cli=false
 register_mcp=false
+client=codex
+project_root=''
+explicit_client=false
+while test "$#" -gt 0; do
+    case "$1" in
+        --client)
+            test "$#" -ge 2 || { echo 'Missing --client value.' >&2; exit 2; }
+            client=$2; explicit_client=true; shift 2 ;;
+        --project-root)
+            test "$#" -ge 2 || { echo 'Missing --project-root value.' >&2; exit 2; }
+            project_root=$2; explicit_client=true; shift 2 ;;
+        --apply) break ;;
+        *) echo 'Use --client, --project-root, and optionally --apply with approved actions.' >&2; exit 2 ;;
+    esac
+done
+case "$client" in codex|claude|antigravity) ;; *) echo 'Invalid client.' >&2; exit 2;; esac
 if test "$#" -gt 0; then
     test "$1" = --apply || { echo 'Use --apply with explicitly approved actions, or omit arguments for status.' >&2; exit 2; }
     apply=true
@@ -36,6 +52,74 @@ same_path() {
     test "$1" = "$2" && return 0
     test -n "$1" && test -n "$2" && test -f "$1" && test -f "$2" && test "$1" -ef "$2"
 }
+plain_path() {
+    candidate=$1
+    while test -n "$candidate"; do
+        test ! -L "$candidate" || return 1
+        parent=$(dirname -- "$candidate")
+        test "$parent" != "$candidate" || break
+        candidate=$parent
+    done
+}
+project_config=''
+if test -n "$project_root"; then
+    case "$project_root" in /*) ;; *) echo 'Project root must be absolute.' >&2; exit 2;; esac
+    test -d "$project_root" && plain_path "$project_root" || { echo 'Project root must be a plain existing directory.' >&2; exit 2; }
+    project_root=$(CDPATH= cd -- "$project_root" && pwd -P)
+    case "$client" in
+        claude) project_config="$project_root/.mcp.json" ;;
+        antigravity) project_config="$project_root/.agents/mcp_config.json" ;;
+    esac
+fi
+project_mcp_state() {
+    mcp=unknown
+    test -n "$project_root" || { mcp=project_required; return 0; }
+    command -v jq >/dev/null 2>&1 || { mcp=json_tool_unavailable; return 0; }
+    plain_path "$project_config" || return 0
+    test -e "$project_config" || { mcp=missing; return 0; }
+    test -f "$project_config" || return 0
+    test "$(wc -c < "$project_config")" -le 1048576 || return 0
+    jq -e 'type == "object" and ((.mcpServers // {}) | type == "object")' "$project_config" >/dev/null 2>&1 || return 0
+    if ! jq -e '(.mcpServers // {}) | has("docatlas")' "$project_config" >/dev/null 2>&1; then mcp=missing; return 0; fi
+    if jq -e --arg command "$dest" --arg root "$project_root" '
+        .mcpServers.docatlas | type == "object"
+        and ((keys - ["command","args","type"]) | length == 0)
+        and (.type == null or .type == "stdio")
+        and .command == $command and .args == ["mcp","--root",$root]
+        ' "$project_config" >/dev/null 2>&1; then mcp=current
+    else mcp=custom_or_disabled; fi
+}
+register_project_mcp() (
+    project_mcp_state
+    test "$mcp" = missing || { echo 'Project MCP configuration changed; preserve it.' >&2; exit 1; }
+    lock="$project_root/.docatlas-mcp-setup.lock"
+    mkdir -- "$lock" || { echo 'Project MCP setup is already in progress.' >&2; exit 1; }
+    temporary=''
+    trap 'test -z "$temporary" || rm -f -- "$temporary"; rmdir -- "$lock"' EXIT HUP INT TERM
+    project_mcp_state
+    test "$mcp" = missing || { echo 'Project MCP configuration changed; preserve it.' >&2; exit 1; }
+    config_parent=$(dirname -- "$project_config")
+    plain_path "$config_parent" || exit 1
+    mkdir -p -- "$config_parent"
+    plain_path "$project_config" || exit 1
+    original=''
+    input=/dev/null
+    if test -f "$project_config"; then original=$(hash "$project_config"); input=$project_config; fi
+    temporary=$(umask 077; mktemp "$config_parent/.docatlas-mcp-XXXXXX")
+    if test "$input" = /dev/null; then
+        jq -n --arg command "$dest" --arg root "$project_root" '{mcpServers:{docatlas:{command:$command,args:["mcp","--root",$root]}}}' > "$temporary"
+    else
+        jq --arg command "$dest" --arg root "$project_root" '.mcpServers.docatlas = {command:$command,args:["mcp","--root",$root]}' "$input" > "$temporary"
+    fi
+    plain_path "$project_config" || exit 1
+    if test -n "$original"; then
+        test -f "$project_config" && test "$(hash "$project_config")" = "$original" || { echo 'Project MCP configuration changed.' >&2; exit 1; }
+    else
+        test ! -e "$project_config" || { echo 'Project MCP configuration appeared during setup.' >&2; exit 1; }
+    fi
+    mv -f -- "$temporary" "$project_config"
+    temporary=''
+)
 package_state() {
     package=unavailable
     if test "$os" = unsupported || test "$arch" = unsupported; then package=unsupported; return 0; fi
@@ -74,6 +158,7 @@ path_state() {
     fi
 }
 mcp_state() {
+    if test "$client" != codex; then project_mcp_state; return 0; fi
     mcp=unknown
     codex=$(command -v codex 2>/dev/null || :)
     if test -z "$codex"; then mcp=codex_unavailable; return 0; fi
@@ -84,7 +169,9 @@ mcp_state() {
             fi
             configured=$(printf '%s' "$raw" | jq -r '.transport.command // empty') || return 0
             if same_path "$configured" "$dest" && printf '%s' "$raw" | jq -e '.transport.args[0] == "mcp"' >/dev/null 2>&1; then
-                mcp=current; return 0
+                if test -z "$project_root" || printf '%s' "$raw" | jq -e --arg root "$project_root" '.transport.args == ["mcp","--root",$root]' >/dev/null 2>&1; then
+                    mcp=current; return 0
+                fi
             fi
             # Only known legacy package locations with exactly default settings may be migrated.
             cache="${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas"
@@ -120,7 +207,8 @@ mcp_state() {
             printf '%s\n' "$raw" | grep -Fxq '  transport: stdio' &&
             printf '%s\n' "$raw" | grep -Fxq "  command: $dest" &&
             printf '%s\n' "$raw" | grep -Eq '^  args: mcp( |$)'; then
-            mcp=current
+            if test -z "$project_root" || printf '%s\n' "$raw" | grep -Fxq "  args: mcp --root $project_root"; then mcp=current
+            else mcp=custom_or_disabled; fi
         else
             mcp=custom_or_disabled
         fi
@@ -134,6 +222,10 @@ status() {
     cli_state
     path_state
     mcp_state
+    client_command=$client
+    test "$client" != antigravity || client_command=agy
+    if command -v "$client_command" >/dev/null 2>&1; then client_availability=available
+    else client_availability=unavailable; fi
     actions=''
     if test "$package" = verified; then
         case "$cli" in
@@ -145,20 +237,22 @@ status() {
     case "$package:$cli:$path:$mcp" in
         verified:missing:*|verified:outdated:*|verified:current:*)
             case "$path:$mcp" in
-                shadowed:*|*:custom_or_disabled|*:unknown|*:codex_unavailable) overall=attention ;;
+                shadowed:*|*:custom_or_disabled|*:unknown|*:codex_unavailable|*:project_required|*:json_tool_unavailable) overall=attention ;;
                 *) if test -n "$actions"; then overall=needs_approval
                    elif test "$path" = shell_path_required; then overall=shell_path_required
                    else overall=ready; fi ;;
             esac ;;
         *) overall=attention ;;
     esac
+    if test "$explicit_client" = true && test "$client_availability" = unavailable; then overall=attention; fi
 }
 emit() {
     # Values are fixed enums and a validated manifest version, not arbitrary output.
     printf '{"status":"%s","package":"%s","version":"%s","cli":"%s","path":"%s","mcp":"%s","actions":[' "$overall" "$package" "$version" "$cli" "$path" "$mcp"
     comma=''
     for action in $actions; do printf '%s"%s"' "$comma" "$action"; comma=,; done
-    printf ']}\n'
+    if test "$explicit_client" = true; then printf '],"client":"%s","client_availability":"%s"}\n' "$client" "$client_availability"
+    else printf ']}\n'; fi
 }
 status
 if test "$apply" = false; then emit; exit 0; fi
@@ -175,7 +269,10 @@ test "$cli" = current || { echo 'Managed CLI was not verified; no MCP changes ma
 if test "$register_mcp" = true; then
     mcp_state
     case "$mcp" in missing|legacy_default) ;; *) echo 'MCP registration changed; preserve it.' >&2; exit 1;; esac
-    "$codex" mcp add docatlas -- "$dest" mcp >/dev/null
+    if test "$client" = codex; then
+        if test -n "$project_root"; then "$codex" mcp add docatlas -- "$dest" mcp --root "$project_root" >/dev/null
+        else "$codex" mcp add docatlas -- "$dest" mcp >/dev/null; fi
+    else register_project_mcp; fi
 fi
 status
 emit

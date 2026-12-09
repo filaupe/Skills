@@ -104,7 +104,7 @@ impl Drop for Descriptor {
 }
 
 // Protected DACL: owner, SYSTEM and Administrators; children inherit it.
-pub(super) fn create_private_directory(path: &Path) -> Result<(), String> {
+pub(crate) fn create_private_directory(path: &Path) -> Result<(), String> {
     let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let sddl: Vec<u16> = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
         .encode_utf16()
@@ -135,13 +135,19 @@ pub(super) fn create_private_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn restrict_policy_file_open(options: &mut OpenOptions) {
+pub(crate) fn restrict_policy_file_open(options: &mut OpenOptions) {
     options
         .custom_flags(OPEN_REPARSE_POINT)
         .share_mode(SHARE_READ);
 }
 
-pub(super) fn open_directory(path: &Path) -> Result<(File, PathBuf), String> {
+pub(crate) fn cache_file_open(options: &mut OpenOptions) {
+    options
+        .custom_flags(OPEN_REPARSE_POINT)
+        .share_mode(SHARE_READ | SHARE_WRITE);
+}
+
+pub(crate) fn open_directory(path: &Path) -> Result<(File, PathBuf), String> {
     let handle = OpenOptions::new()
         .read(true)
         .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS)
@@ -157,7 +163,7 @@ pub(super) fn open_directory(path: &Path) -> Result<(File, PathBuf), String> {
     Ok((handle, real))
 }
 
-pub(super) fn check_file(file: &File, expected: &Path) -> Result<(), String> {
+pub(crate) fn check_file(file: &File, expected: &Path) -> Result<(), String> {
     if final_path(file)? != expected {
         return Err("MCP link policy file redirected during inspection".into());
     }

@@ -17,8 +17,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install stable --profile minimal --component rustfmt
+      - run: cargo +stable fmt --all --check
       - run: cargo +stable test --locked
+      - name: Test plugin layout and document transactions (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/test-plugin-layout.ps1
+          ./scripts/test-doc-plan.ps1
       - name: Test assisted setup (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -27,6 +34,13 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: sh scripts/test-setup-environment.sh
-      - run: cargo +stable run --locked -- validate --root examples/doc-atlas/small-project
-      - run: cargo +stable run --locked -- validate --root examples/doc-atlas/large-project
+      - run: cargo +stable run --locked -- validate --force --root examples/doc-atlas/small-project
+      - run: cargo +stable run --locked -- validate --force --root examples/doc-atlas/large-project
+      - run: cargo +stable run --locked -- validate --force --root examples/doc-atlas/metadata-project
       - run: cargo +stable run --locked -- bench --areas 3 --topics 15 --samples 6
+  minimum-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.90 --profile minimal
+      - run: cargo +1.90 check --locked --all-targets

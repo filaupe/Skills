@@ -4,6 +4,8 @@ use crate::scope::{self, Project};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const STOP: &[&str] = &[
@@ -53,22 +55,40 @@ pub(crate) const STOP: &[&str] = &[
     "policy",
 ];
 
-/// Small deterministic Latin accent fold; retain other Unicode letters.
-/// This is lexical matching, not translation or semantic embedding search.
+/// Legacy folding for control vocabulary and compatibility checks only.
+/// Search evidence uses `canonical` so meaningful accents and marks are preserved.
 pub fn normalize(text: &str) -> String {
+    if text.is_ascii() {
+        return normalized_chars(text.chars(), false);
+    }
+    normalized_chars(text.nfc(), true).nfc().collect()
+}
+
+pub(crate) fn canonical(text: &str) -> String {
+    if text.is_ascii() {
+        return normalized_chars(text.chars(), false);
+    }
+    normalized_chars(text.nfc(), false).nfc().collect()
+}
+
+fn word_mark(c: char) -> bool {
+    is_combining_mark(c) || matches!(c, '\u{200c}' | '\u{200d}')
+}
+
+fn normalized_chars(chars: impl Iterator<Item = char>, fold_latin: bool) -> String {
     let mut out = String::new();
-    for c in text.chars().flat_map(char::to_lowercase) {
+    for c in chars.flat_map(char::to_lowercase) {
         let c = match c {
-            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
-            'ú' | 'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            'ñ' => 'n',
+            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' if fold_latin => 'a',
+            'é' | 'è' | 'ê' | 'ë' if fold_latin => 'e',
+            'í' | 'ì' | 'î' | 'ï' if fold_latin => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' if fold_latin => 'o',
+            'ú' | 'ù' | 'û' | 'ü' if fold_latin => 'u',
+            'ç' if fold_latin => 'c',
+            'ñ' if fold_latin => 'n',
             _ => c,
         };
-        if c.is_alphanumeric() {
+        if c.is_alphanumeric() || (word_mark(c) && !out.is_empty() && !out.ends_with(' ')) {
             out.push(c);
         } else if !out.is_empty() && !out.ends_with(' ') {
             out.push(' ');
@@ -80,35 +100,170 @@ pub fn normalize(text: &str) -> String {
     out
 }
 
+// UAX #29 word boundaries alone do not identify searchable words in these scripts.
+fn unspaced_script(c: char) -> bool {
+    matches!(c,
+        '\u{0e00}'..='\u{0eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}'
+        | '\u{3040}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' | '\u{3400}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ff9d}'
+        | '\u{20000}'..='\u{323af}'
+    )
+}
+
+pub(crate) fn terms(normalized: &str, include_single_graphemes: bool) -> Vec<&str> {
+    if normalized.is_ascii() {
+        return normalized.split_whitespace().collect();
+    }
+    let mut terms = Vec::new();
+    let mut run = None;
+    for (offset, grapheme) in normalized.grapheme_indices(true) {
+        let classified = grapheme.starts_with(unspaced_script);
+        let (start, old_class) = *run.get_or_insert((offset, classified));
+        if old_class != classified {
+            push_terms(
+                &normalized[start..offset],
+                old_class,
+                include_single_graphemes,
+                &mut terms,
+            );
+            run = Some((offset, classified));
+        }
+    }
+    if let Some((start, classified)) = run {
+        push_terms(
+            &normalized[start..],
+            classified,
+            include_single_graphemes,
+            &mut terms,
+        );
+    }
+    terms
+}
+
+fn push_terms<'a>(run: &'a str, unspaced: bool, singles: bool, terms: &mut Vec<&'a str>) {
+    if !unspaced {
+        terms.extend(run.unicode_words());
+        return;
+    }
+    let mut graphemes = run.grapheme_indices(true).peekable();
+    while let Some((start, current)) = graphemes.next() {
+        if singles || (start == 0 && graphemes.peek().is_none()) {
+            terms.push(current);
+        }
+        if let Some((next, grapheme)) = graphemes.peek() {
+            terms.push(&run[start..next + grapheme.len()]);
+        }
+    }
+}
+
+pub(crate) fn phrase_match(text: &str, phrase: &str) -> bool {
+    if phrase.is_empty() {
+        return false;
+    }
+    text.match_indices(phrase).any(|(start, _)| {
+        let end = start + phrase.len();
+        let before = text[..start].chars().next_back();
+        let after = text[end..].chars().next();
+        let word_boundary = |neighbor: Option<char>| {
+            neighbor.is_none_or(|c| !c.is_alphanumeric() && !word_mark(c))
+                || neighbor.is_some_and(unspaced_script)
+        };
+        (phrase.starts_with(unspaced_script) || word_boundary(before))
+            && (phrase.ends_with(unspaced_script) || word_boundary(after))
+    })
+}
+
+/// Identifiers and paths retain punctuation and case as stronger evidence signals.
+/// Lexical tokenization must not equate C# with C++, or AUTH_731 with AUTH-731.
+pub(crate) fn literal_requirements(query: &str) -> Vec<String> {
+    query
+        .split_whitespace()
+        .filter_map(|raw| {
+            let quoted = raw.starts_with('\u{60}');
+            let token = raw
+                .trim_matches(|c: char| {
+                    matches!(
+                        c,
+                        '\u{60}'
+                            | '"'
+                            | '\''
+                            | '('
+                            | ')'
+                            | '['
+                            | ']'
+                            | '{'
+                            | '}'
+                            | ','
+                            | ';'
+                            | '?'
+                            | '？'
+                            | '؟'
+                    )
+                })
+                .trim_end_matches('.');
+            let technical = quoted
+                || token.contains(['_', '/', '\\', '#'])
+                || token.contains("++")
+                || token.contains("::")
+                || (token.contains('-') && token.chars().any(|c| c.is_ascii_digit()))
+                || (token.contains('.') && token.chars().any(char::is_alphanumeric))
+                || (token.chars().next().is_some_and(char::is_alphabetic)
+                    && token.chars().any(char::is_lowercase)
+                    && token.chars().skip(1).any(char::is_uppercase));
+            (technical && !token.is_empty() && token.chars().count() <= 240)
+                .then(|| token.nfc().collect::<String>())
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+pub(crate) fn literal_match(text: &str, term: &str) -> bool {
+    if text.is_ascii() && term.is_ascii() {
+        phrase_match(text, term)
+    } else {
+        phrase_match(&text.nfc().collect::<String>(), term)
+    }
+}
+
 struct Query {
     phrase: String,
+    exact_phrase: String,
     words: BTreeSet<String>,
+    literals: Vec<String>,
 }
 
 impl Query {
     fn new(query: &str) -> Self {
-        let phrase = normalize(query);
-        let mut words: BTreeSet<String> = phrase
-            .split_whitespace()
+        let phrase = canonical(query);
+        let terms = terms(&phrase, false);
+        let mut words: BTreeSet<String> = terms
+            .iter()
+            .copied()
             .filter(|word| !STOP.contains(word))
             .map(str::to_owned)
             .collect();
         if words.is_empty() {
-            words = phrase.split_whitespace().map(str::to_owned).collect();
+            words = terms.into_iter().map(str::to_owned).collect();
         }
-        Self { phrase, words }
+        Self {
+            phrase,
+            exact_phrase: canonical(query),
+            words,
+            literals: literal_requirements(query),
+        }
     }
 
-    fn score(&self, normalized: &str) -> u32 {
+    fn score(&self, normalized: &str, original: &str) -> u32 {
         if self.words.is_empty() {
             return 0;
         }
-        let exact = !self.phrase.is_empty() && normalized.contains(&self.phrase);
-        let tokens: BTreeSet<_> = normalized.split_whitespace().collect();
+        let exact = phrase_match(normalized, &self.phrase);
+        let tokens: BTreeSet<_> = terms(normalized, true).into_iter().collect();
         let matched = self
             .words
             .iter()
-            .filter(|word| tokens.contains(word.as_str()))
+            .filter(|word| crate::lexicon::orthographic_match(word, &tokens))
             .count();
         let minimum = if self.words.len() <= 2 {
             self.words.len()
@@ -121,6 +276,17 @@ impl Query {
         (matched as u32 * 12)
             + if matched == self.words.len() { 35 } else { 0 }
             + if exact { 80 } else { 0 }
+            + if exact && phrase_match(normalized, &self.exact_phrase) {
+                20
+            } else {
+                0
+            }
+            + 120
+                * self
+                    .literals
+                    .iter()
+                    .filter(|term| literal_match(original, term))
+                    .count() as u32
     }
 }
 
@@ -167,7 +333,68 @@ pub struct Evidence {
 pub struct Group {
     pub query: String,
     pub candidates: usize,
+    pub match_status: MatchStatus,
     pub hits: Vec<Evidence>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchStatus {
+    Complete,
+    Partial,
+    Ambiguous,
+    Absent,
+}
+
+impl MatchStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Partial => "partial",
+            Self::Ambiguous => "ambiguous",
+            Self::Absent => "absent",
+        }
+    }
+
+    pub fn needs_qualification(&self) -> bool {
+        matches!(self, Self::Partial | Self::Ambiguous)
+    }
+
+    pub fn from_hits(hits: &[Evidence], ambiguous: bool) -> Self {
+        match hits.first() {
+            None => Self::Absent,
+            Some(_) if ambiguous => Self::Ambiguous,
+            Some(hit)
+                if hit
+                    .match_note
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with("partial")) =>
+            {
+                Self::Partial
+            }
+            Some(_) => Self::Complete,
+        }
+    }
+}
+
+pub(crate) fn evidence_note(missing: &[&str], ambiguous: bool, vocabulary: bool) -> Option<String> {
+    if !missing.is_empty() {
+        let list = missing[..missing.len().min(6)].join(", ");
+        let more = if missing.len() > 6 {
+            format!(", … (+{} more)", missing.len() - 6)
+        } else {
+            String::new()
+        };
+        Some(format!(
+            "partial evidence; terms not in excerpt: {list}{more}; refine missing evidence"
+        ))
+    } else if ambiguous {
+        Some("ambiguous evidence; multiple candidates rank equally".into())
+    } else if vocabulary {
+        Some("technical vocabulary match (PT/EN); verify meaning".into())
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -341,9 +568,10 @@ pub fn find(
                     if target == *path || !allowed.contains(&target) || scope::in_archive(&target) {
                         continue;
                     }
-                    let normalized = normalize(line);
+                    let normalized = canonical(line);
+
                     for (i, q) in parsed_queries.iter().enumerate() {
-                        let score = q.score(&normalized);
+                        let score = q.score(&normalized, line);
                         if score > 0 {
                             prefer(
                                 &mut candidates[i],
@@ -384,10 +612,12 @@ pub fn find(
             continue;
         };
         let hints = crate::metadata::hints(&fields);
-        let path_text = normalize(&scope::display(path));
+        let label = scope::display(path);
+        let path_text = canonical(&label);
+
         let mut best: Vec<(u32, usize)> = parsed_queries
             .iter()
-            .map(|q| (q.score(&path_text), first_body))
+            .map(|q| (q.score(&path_text, &label), first_body))
             .collect();
         for (line_idx, line) in lines.iter().enumerate().skip(body_skip) {
             // Avoid tokenizing huge individual lines in an agent-facing command.
@@ -395,13 +625,14 @@ pub fn find(
             if clipped {
                 incomplete = true;
             }
-            let normalized = normalize(value);
+            let normalized = canonical(value);
+
             for (i, q) in parsed_queries.iter().enumerate() {
-                let match_score = q.score(&normalized);
+                let match_score = q.score(&normalized, line);
                 if match_score == 0 {
                     continue;
                 }
-                let path_score = q.score(&path_text).min(25);
+                let path_score = q.score(&path_text, &label).min(25);
                 let score = match_score
                     + path_score
                     + if line.trim_start().starts_with('#') {
@@ -419,7 +650,7 @@ pub fn find(
             let mut hint_score = 0;
             let mut metadata_hint = None;
             for (field, value) in &hints {
-                let score = q.score(&normalize(value));
+                let score = q.score(&canonical(value), value);
                 if score == 0 {
                     continue;
                 }
@@ -457,12 +688,16 @@ pub fn find(
     }
 
     let mut groups = Vec::new();
-    for (query, map) in queries.iter().zip(candidates) {
+    for ((query, parsed), map) in queries.iter().zip(parsed_queries).zip(candidates) {
         let mut ranked: Vec<_> = map
             .into_values()
             .filter(|c| !index_paths.contains(&c.path))
             .collect();
         ranked.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.path.cmp(&b.path)));
+        let ambiguous = ranked
+            .first()
+            .zip(ranked.get(1))
+            .is_some_and(|(a, b)| a.score == b.score);
         let count = ranked.len();
         let mut hits = Vec::new();
         for candidate in &ranked {
@@ -470,13 +705,35 @@ pub fn find(
                 break;
             }
             match evidence(project, candidate, max_chars) {
-                Ok(hit) => hits.push(hit),
+                Ok(mut hit) => {
+                    let normalized = canonical(&hit.text);
+                    let tokens: BTreeSet<_> = terms(&normalized, true).into_iter().collect();
+                    let missing: Vec<_> = parsed
+                        .words
+                        .iter()
+                        .filter(|word| !crate::lexicon::orthographic_match(word, &tokens))
+                        .map(String::as_str)
+                        .chain(
+                            parsed
+                                .literals
+                                .iter()
+                                .filter(|term| {
+                                    !literal_match(&hit.text, term)
+                                        && !literal_match(&hit.path, term)
+                                })
+                                .map(String::as_str),
+                        )
+                        .collect();
+                    hit.match_note = evidence_note(&missing, ambiguous, false);
+                    hits.push(hit);
+                }
                 Err(e) => problems.push(e),
             }
         }
         groups.push(Group {
             query: query.clone(),
             candidates: count,
+            match_status: MatchStatus::from_hits(&hits, ambiguous),
             hits,
         });
     }
@@ -487,5 +744,45 @@ pub fn find(
         incomplete,
         problem_count: problems.len(),
         problems: problems.into_iter().take(5).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_search_preserves_marks_and_join_controls() {
+        assert_eq!(canonical("Café"), canonical("Cafe\u{301}"));
+        assert_ne!(canonical("año"), canonical("ano"));
+        assert_ne!(canonical("côté"), canonical("cote"));
+        assert_ne!(canonical("بَ"), canonical("بُ"));
+        assert_ne!(canonical("می\u{200c}رویم"), canonical("می رویم"));
+        assert!(!phrase_match("می\u{200c}رویم", "می"));
+        assert_eq!(terms("認証設定", false), ["認証", "証設", "設定"]);
+        let word = canonical("क्\u{200d}ष");
+        assert_eq!(word.graphemes(true).count(), 1);
+        assert_eq!(terms(&word, false), [word.as_str()]);
+    }
+
+    #[test]
+    fn literal_requirements_keep_identifier_punctuation_and_case() {
+        let terms =
+            literal_requirements("Compare C# C++ AUTH_731 AUTH-731 src/認証.rs AuthService");
+        assert_eq!(
+            terms,
+            [
+                "AUTH-731",
+                "AUTH_731",
+                "AuthService",
+                "C#",
+                "C++",
+                "src/認証.rs"
+            ]
+        );
+        assert!(!literal_match("Use C++ compiler", "C#"));
+        assert!(!literal_match("AUTH_731", "AUTH-731"));
+        assert!(!literal_match("authservice", "AuthService"));
+        assert!(literal_match("Use AuthService here.", "AuthService"));
     }
 }

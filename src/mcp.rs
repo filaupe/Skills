@@ -29,6 +29,7 @@ const MAX_OUTPUT: usize = 12000;
 struct Atlas {
     root: PathBuf,
     link_policy: LinkPolicy,
+    validation_cache: validate::Cache,
     gate: Arc<tokio::sync::Semaphore>,
     cache: Arc<Mutex<knowledge::Cache>>,
     scan: bool,
@@ -260,8 +261,8 @@ fn retrieve_docs(
         (indexed.result, Some(indexed.index))
     };
     crate::metrics::limited(result.incomplete);
-    let status = if result.incomplete {
-        if let Some(index) = index {
+    let mut status = if result.incomplete {
+        if let Some(index) = &index {
             format!("[scan incomplete; read problems: {}; incomplete documents: {}; scan budget: {}; graph budget: {}]\n",
                 index.read_problems, index.incomplete_documents, index.scan_limited, index.graph_limited && related > 0)
         } else {
@@ -273,6 +274,9 @@ fn retrieve_docs(
     } else {
         String::new()
     };
+    if let Some(note) = index.as_ref().and_then(|index| index.cache_note.as_ref()) {
+        let _ = writeln!(status, "[{}]", cap(clean(note), 160));
+    }
     let mut out = String::new();
     let mut seen = BTreeSet::new();
     let group_count = result.groups.len().max(1);
@@ -281,10 +285,14 @@ fn retrieve_docs(
         // Reserve space for every independent question. A verbose first result
         // (including its path and metadata) must not swallow the last question.
         let share = body_budget / group_count + usize::from(i < body_budget % group_count);
+        // Keep the evidence classification visible even when its excerpt cannot fit.
+        let heading = format!("[match: {}]\n", group.match_status.as_str());
+        let heading = scope::clip(&heading, share.saturating_sub(1)).0.to_owned();
+        let available = share.saturating_sub(heading.chars().count() + 1);
         let mut block = String::new();
         if group_count > 1 {
             let label = clean(&group.query);
-            let (label, clipped) = scope::clip(&label, (share / 5).min(120));
+            let (label, clipped) = scope::clip(&label, (available / 5).min(120));
             let _ = writeln!(block, "? {label}{}", if clipped { "…" } else { "" });
         }
         crate::metrics::group(group.hits.is_empty());
@@ -292,13 +300,15 @@ fn retrieve_docs(
             block.push_str("No matching evidence. Try short terms in the project's language.\n");
         }
         let hit_count = group.hits.len().max(1);
-        let hit_budget = share.saturating_sub(block.chars().count() + 1) / hit_count;
+        let hit_budget = available.saturating_sub(block.chars().count() + 1) / hit_count;
         for hit in group.hits {
             crate::metrics::excerpt_limited(hit.truncated);
             crate::metrics::partial_match(
-                hit.match_note
-                    .as_ref()
-                    .is_some_and(|n| n.starts_with("partial")),
+                group.match_status.needs_qualification()
+                    || hit
+                        .match_note
+                        .as_ref()
+                        .is_some_and(|n| n.starts_with("partial")),
             );
             let key = (
                 hit.path.clone(),
@@ -348,7 +358,8 @@ fn retrieve_docs(
             }
             block.push_str(&cap(item, hit_budget));
         }
-        out.push_str(&cap(block, share.saturating_sub(1)));
+        out.push_str(&heading);
+        out.push_str(&cap(block, available));
         out.push('\n');
     }
     out.push_str(&status);
@@ -423,6 +434,7 @@ fn audit_docs(
     root: &Path,
     args: AuditArgs,
     link_policy: Option<&LinkPolicy>,
+    validation_cache: Option<&validate::Cache>,
 ) -> Result<String, String> {
     let requested_chars = args.max_chars.unwrap_or(4000);
     let budget = requested_chars.clamp(256, MAX_OUTPUT);
@@ -449,6 +461,7 @@ fn audit_docs(
         false,
     )
     .with_link_roots(link_roots)
+    .with_cache(validation_cache)
     .run();
     // Findings are successful audit results, not transport errors.
     let mut out = String::new();
@@ -464,6 +477,9 @@ fn audit_docs(
         report.metrics.indexes,
         report.metrics.archived_in_place
     );
+    if let Some(cache) = &report.validation_cache {
+        let _ = writeln!(out, "Validation cache: {}", cache.mode);
+    }
     for (kind, counts) in [
         ("ERROR", &report.error_counts),
         ("WARN", &report.warning_counts),
@@ -518,6 +534,9 @@ fn related_docs(
             .refresh(project, MAX_FILES)?
             .relations(&file, args.anchor.as_deref(), limit)?;
     let mut out = String::new();
+    if let Some(note) = &result.index.cache_note {
+        let _ = writeln!(out, "[{}]", cap(clean(note), 160));
+    }
     let _ = writeln!(
         out,
         "{}: {} explicit relations",
@@ -614,6 +633,9 @@ fn impact_docs(
         "{} potential documentation impacts; review required, not confirmed stale docs.\n",
         report.total
     );
+    if let Some(note) = &report.index.cache_note {
+        let _ = writeln!(out, "[{}]", cap(clean(note), 160));
+    }
     for finding in report.findings {
         let _ = writeln!(out, "{}", clean(&finding.path));
         for reason in finding.reasons {
@@ -666,6 +688,7 @@ struct ContextArgs {
 #[serde(deny_unknown_fields)]
 struct SetupStatusArgs {
     index: Option<PathBuf>,
+    client: Option<String>,
     #[serde(default)]
     scopes: Vec<PathBuf>,
 }
@@ -688,6 +711,7 @@ fn project_context(
     cache: &mut knowledge::Cache,
     scan: bool,
     link_policy: Option<&LinkPolicy>,
+    validation_cache: Option<&validate::Cache>,
 ) -> Result<String, String> {
     // Explicit operations take precedence over conservative inference.
     let structured = !args.symbols.is_empty()
@@ -700,7 +724,7 @@ fn project_context(
         if structured || !args.queries.is_empty() {
             return Err("use request or structured inputs, not both".into());
         }
-        args.queries.push(request);
+        args.queries = crate::intent::decompose(request);
     }
     let source_requested = args.queries.iter().any(|q| crate::intent::needs_source(q));
     let mut routed = false;
@@ -920,7 +944,7 @@ fn project_context(
         };
         append(
             "DOCUMENTATION AUDIT",
-            audit_docs(root, req, link_policy),
+            audit_docs(root, req, link_policy, validation_cache),
             portion,
         );
     }
@@ -957,7 +981,11 @@ fn project_context(
                 cache.locate_symbols(project, &args.symbols, if expanded { 3 } else { 1 })?;
             crate::metrics::locate_result(&report);
             let mut body = String::new();
-            let per_symbol = (portion.saturating_sub(80) / args.symbols.len()).max(48);
+            if let Some(note) = &report.index.cache_note {
+                let _ = writeln!(body, "[{}]", cap(clean(note), 160));
+            }
+            let per_symbol =
+                (portion.saturating_sub(80 + body.chars().count()) / args.symbols.len()).max(48);
             for g in report.groups {
                 let mut one = format!("? {}\n", clean(&g.query));
                 if g.hits.is_empty() {
@@ -1032,7 +1060,7 @@ fn schemas() -> Vec<Tool> {
     let max_chars = json!({"type":"integer","minimum":256,"maximum":12000,"description":"Response character budget."});
     let definitions = [
         ("setup-status", "Check DocAtlas setup without changes; returns structured status and checks.",
-            json!({"type":"object","additionalProperties":false,"properties":{"index":{"type":"string","description":"Project-relative hub; default discovered from AGENTS.md."},"scopes":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Project-relative documentation directories; default hub directory."}}})),
+            json!({"type":"object","additionalProperties":false,"properties":{"client":{"type":"string","enum":["codex","claude","antigravity"]},"index":{"type":"string","description":"Project-relative hub; default discovered from AGENTS.md."},"scopes":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Project-relative documentation directories; default hub directory."}}})),
         ("project_context", "First retrieval for docs, code, impact or audit per AGENTS.md. For mixed tasks batch queries and symbols; refine only missing evidence.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "request":{"type":"string","maxLength":1000,"description":"Natural request instead of structured inputs."},
@@ -1091,7 +1119,20 @@ impl Atlas {
                     args.index.as_deref(),
                     &args.scopes,
                     &self.link_policy,
+                    Some(&self.validation_cache),
+                    args.client.as_deref(),
                 )?;
+                let value = if let Some(client) = args.client {
+                    crate::setup_status::client_status(&self.root, value, &client)?
+                } else {
+                    value
+                };
+                let mut value = value;
+                value["index_cache"] = self
+                    .cache
+                    .lock()
+                    .map_err(|_| "index cache unavailable")?
+                    .status(&self.root);
                 crate::metrics::setup_status(&value);
                 serde_json::to_string(&value).map_err(|e| e.to_string())
             }
@@ -1104,6 +1145,7 @@ impl Atlas {
                     .map_err(|_| "index cache unavailable".to_owned())?,
                 self.scan,
                 Some(&self.link_policy),
+                Some(&self.validation_cache),
             ),
             "retrieve_docs" => retrieve_docs(
                 &self.root,
@@ -1142,6 +1184,7 @@ impl Atlas {
                 &self.root,
                 serde_json::from_value(args).map_err(|e| format!("invalid arguments: {e}"))?,
                 Some(&self.link_policy),
+                Some(&self.validation_cache),
             ),
             _ => Err("unknown tool".into()),
         }
@@ -1236,6 +1279,7 @@ pub(crate) fn run_context(
         &mut knowledge::Cache::persistent(crate::knowledge::host_cache_dir(cache_dir)),
         false,
         None,
+        None,
     )
 }
 
@@ -1247,6 +1291,7 @@ pub fn run(root: &Path, scan: bool, cache_dir: Option<PathBuf>) -> Result<(), St
     runtime.block_on(async move {
         let server = Atlas {
             link_policy: LinkPolicy::new(&root),
+            validation_cache: validate::Cache::default(),
             root,
             gate: Arc::new(tokio::sync::Semaphore::new(1)),
             cache: Arc::new(Mutex::new(knowledge::Cache::persistent(

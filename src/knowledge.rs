@@ -12,7 +12,10 @@ use std::time::Instant;
 use tantivy::{
     collector::TopDocs,
     query::{BooleanQuery, BoostQuery, Occur, Query, TermQuery},
-    schema::{Field, IndexRecordOption, Schema, TantivyDocument, Value as _, STORED, STRING, TEXT},
+    schema::{
+        Field, IndexRecordOption, Schema, TantivyDocument, TextFieldIndexing, TextOptions,
+        Value as _, STORED, STRING,
+    },
     Index, IndexReader, IndexWriter, ReloadPolicy, Term,
 };
 
@@ -21,6 +24,7 @@ const MAX_CHUNKS: usize = 50_000;
 const MAX_EDGES: usize = 100_000;
 const CHUNK_CHARS: usize = 1800;
 const CHUNK_LINES: usize = 36;
+const CACHE_REFRESH_REQUIRED: &str = "persistent index needs a refresh";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Chunk {
@@ -72,7 +76,7 @@ impl Entry {
                             routes.push(Route {
                                 target,
                                 anchor,
-                                text: find::normalize(line),
+                                text: find::canonical(line),
                             });
                         }
                     }
@@ -140,7 +144,7 @@ impl Entry {
                                     anchor: anchor.clone(),
                                     title: title.clone(),
                                     text: fragment.to_owned(),
-                                    normalized: find::normalize(fragment),
+                                    normalized: find::canonical(fragment),
                                     clipped: true,
                                 });
                             }
@@ -195,7 +199,7 @@ impl Entry {
                             last: pos,
                             anchor: anchor.clone(),
                             title: title.clone(),
-                            normalized: find::normalize(&body),
+                            normalized: find::canonical(&body),
                             text: body,
                             clipped,
                         });
@@ -443,10 +447,26 @@ struct Fields {
     dependencies: Field,
 }
 
+struct RankedCandidate {
+    coverage: (bool, usize, bool),
+    score: f32,
+    slot: usize,
+    route: bool,
+    hint: Option<String>,
+}
+
+impl RankedCandidate {
+    fn relevance(&self, other: &Self) -> std::cmp::Ordering {
+        self.coverage
+            .cmp(&other.coverage)
+            .then_with(|| self.score.total_cmp(&other.score))
+    }
+}
+
 pub struct Engine {
     project: scope::Project,
     _index: Index,
-    writer: IndexWriter<TantivyDocument>,
+    writer: Option<IndexWriter<TantivyDocument>>,
     reader: IndexReader,
     fields: Fields,
     entries: BTreeMap<PathBuf, Entry>,
@@ -458,6 +478,11 @@ pub struct Engine {
     cache_note: Option<String>,
     // Dropped after the writer and reader release the index files.
     persistent: Option<persistent::Persistent>,
+    cache_managed: bool,
+    cache_dir: Option<PathBuf>,
+    disk_loaded: bool,
+    // Prevent pruning or revocation until the current result has been produced.
+    lease: Option<crate::index_cache::Lease>,
 }
 
 fn error(e: impl std::fmt::Display) -> String {
@@ -466,49 +491,58 @@ fn error(e: impl std::fmt::Display) -> String {
 
 impl Engine {
     pub fn new(project: scope::Project) -> Result<Self, String> {
-        Self::with_cache(project, None)
+        Self::open(project, None, true, 0)
     }
 
     pub fn with_cache(project: scope::Project, cache: Option<&Path>) -> Result<Self, String> {
+        let mut engine = Self::new(project)?;
+        engine.cache_managed = true;
+        engine.cache_dir = cache.map(Path::to_path_buf);
+        Ok(engine)
+    }
+
+    fn open(
+        project: scope::Project,
+        cache: Option<&Path>,
+        write: bool,
+        max_files: usize,
+    ) -> Result<Self, String> {
         let mut builder = Schema::builder();
+        let text = TextOptions::default().set_indexing_options(
+            TextFieldIndexing::default()
+                .set_tokenizer("whitespace")
+                .set_index_option(IndexRecordOption::WithFreqs),
+        );
         let fields = Fields {
             owner: builder.add_text_field("owner", STRING | STORED),
             slot: builder.add_u64_field("slot", STORED),
             kind: builder.add_u64_field("kind", STORED),
-            body: builder.add_text_field("body", TEXT),
-            title: builder.add_text_field("title", TEXT),
-            hints: builder.add_text_field("hints", TEXT),
-            dependencies: builder.add_text_field("dependencies", TEXT),
+            body: builder.add_text_field("body", text.clone()),
+            title: builder.add_text_field("title", text.clone()),
+            hints: builder.add_text_field("hints", text.clone()),
+            dependencies: builder.add_text_field("dependencies", text),
         };
         let schema = builder.build();
-        let (persistent, index, entries, reset, cache_note) = if let Some(base) = cache {
-            match persistent::Persistent::open(base, &project, schema.clone()) {
-                Ok((state, index, entries, reset)) => (Some(state), index, entries, reset, None),
-                Err(e) => (
-                    None,
-                    Index::create_in_ram(schema),
-                    BTreeMap::new(),
-                    false,
-                    Some(e),
-                ),
-            }
+        let (persistent, index, entries, reset) = if let Some(base) = cache {
+            let (state, index, entries, reset) =
+                persistent::Persistent::open(base, &project, schema.clone(), write, max_files)?;
+            (Some(state), index, entries, reset)
         } else {
-            (
-                None,
-                Index::create_in_ram(schema),
-                BTreeMap::new(),
-                false,
-                None,
-            )
+            (None, Index::create_in_ram(schema), BTreeMap::new(), false)
         };
         let restored = entries.len();
-        let mut writer = index
-            .writer_with_num_threads(1, 24_000_000)
-            .map_err(error)?;
-        if reset {
-            writer.delete_all_documents().map_err(error)?;
-            writer.commit().map_err(error)?;
-        }
+        let writer = if write {
+            let mut writer = index
+                .writer_with_num_threads(1, 24_000_000)
+                .map_err(error)?;
+            if reset {
+                writer.delete_all_documents().map_err(error)?;
+                writer.commit().map_err(error)?;
+            }
+            Some(writer)
+        } else {
+            None
+        };
         let reader = index
             .reader_builder()
             .reload_policy(ReloadPolicy::Manual)
@@ -526,15 +560,20 @@ impl Engine {
             problems: Vec::new(),
             incomplete: false,
             restored,
-            cache_note,
+            cache_note: reset.then(|| "document cache snapshot rejected; rebuilding".into()),
             persistent,
+            cache_managed: false,
+            cache_dir: None,
+            disk_loaded: cache.is_some(),
+            lease: None,
         })
     }
 
     fn add_entry(&self, path: &Path, entry: &Entry) -> Result<(), String> {
+        let writer = self.writer.as_ref().ok_or(CACHE_REFRESH_REQUIRED)?;
         let f = &self.fields;
         let owner = scope::display(path);
-        let path_text = find::normalize(&owner);
+        let path_text = find::canonical(&owner);
         let mut hints = String::new();
         let mut deps = String::new();
         for (field, value) in &entry.hints {
@@ -544,36 +583,87 @@ impl Engine {
                 &mut hints
             };
             dst.push(' ');
-            dst.push_str(&find::normalize(value));
+            dst.push_str(&find::canonical(value));
         }
         for (i, chunk) in entry.chunks.iter().enumerate() {
             let mut doc = TantivyDocument::default();
             doc.add_text(f.owner, &owner);
             doc.add_u64(f.slot, i as u64);
             doc.add_u64(f.kind, 0);
-            doc.add_text(f.body, &chunk.normalized);
+            doc.add_text(f.body, find::terms(&chunk.normalized, true).join(" "));
             doc.add_text(
                 f.title,
-                format!("{} {}", path_text, find::normalize(&chunk.title)),
+                find::terms(
+                    &format!("{} {}", path_text, find::canonical(&chunk.title)),
+                    true,
+                )
+                .join(" "),
             );
             if i == 0 {
-                doc.add_text(f.hints, &hints);
-                doc.add_text(f.dependencies, &deps);
+                doc.add_text(f.hints, find::terms(&hints, true).join(" "));
+                doc.add_text(f.dependencies, find::terms(&deps, true).join(" "));
             }
-            self.writer.add_document(doc).map_err(error)?;
+            writer.add_document(doc).map_err(error)?;
         }
         for (i, route) in entry.routes.iter().enumerate() {
             let mut doc = TantivyDocument::default();
             doc.add_text(f.owner, &owner);
             doc.add_u64(f.slot, i as u64);
             doc.add_u64(f.kind, 1);
-            doc.add_text(f.hints, &route.text);
-            self.writer.add_document(doc).map_err(error)?;
+            doc.add_text(f.hints, find::terms(&route.text, true).join(" "));
+            writer.add_document(doc).map_err(error)?;
         }
         Ok(())
     }
 
     pub fn refresh(&mut self, max_files: usize) -> Result<RefreshStats, String> {
+        self.lease.take();
+        if !self.cache_managed {
+            return self.refresh_index(max_files);
+        }
+        let authorized = crate::index_cache::authorized(&self.project, self.cache_dir.as_deref());
+        let note = match authorized {
+            Ok(Some(lease)) => {
+                let update = |write| -> Result<(Self, RefreshStats), String> {
+                    let mut engine = Self::open(
+                        self.project.clone(),
+                        Some(&lease.directory),
+                        write,
+                        max_files,
+                    )?;
+                    let stats = engine.refresh_index(max_files)?;
+                    // Keep the committed reader for this query, never the writer or disk lock.
+                    engine.writer.take();
+                    engine.persistent.take();
+                    Ok((engine, stats))
+                };
+                match update(false).or_else(|_| update(true)) {
+                    Ok((mut engine, stats)) => {
+                        engine.cache_managed = true;
+                        engine.cache_dir = self.cache_dir.take();
+                        engine.lease = Some(lease);
+                        *self = engine;
+                        return Ok(stats);
+                    }
+                    Err(e) => Some(format!("document cache unavailable; using memory: {e}")),
+                }
+            }
+            Ok(None) => {
+                Some("document cache requires consent for this project; using memory".into())
+            }
+            Err(e) => Some(format!("document cache unavailable; using memory: {e}")),
+        };
+        if self.disk_loaded {
+            let mut memory = Self::new(self.project.clone())?;
+            memory.cache_managed = true;
+            memory.cache_dir = self.cache_dir.take();
+            *self = memory;
+        }
+        self.cache_note = note;
+        self.refresh_index(max_files)
+    }
+
+    fn refresh_index(&mut self, max_files: usize) -> Result<RefreshStats, String> {
         let started = Instant::now();
         let inventory = self.project.inventory(false);
         let mut stats = RefreshStats {
@@ -629,10 +719,13 @@ impl Engine {
                     break;
                 }
                 if self.entries.contains_key(&path) {
-                    self.writer.delete_term(Term::from_field_text(
-                        self.fields.owner,
-                        &scope::display(&path),
-                    ));
+                    self.writer
+                        .as_ref()
+                        .ok_or(CACHE_REFRESH_REQUIRED)?
+                        .delete_term(Term::from_field_text(
+                            self.fields.owner,
+                            &scope::display(&path),
+                        ));
                 }
                 self.add_entry(&path, &entry)?;
                 self.entries.insert(path.clone(), entry);
@@ -662,21 +755,25 @@ impl Engine {
             .cloned()
             .collect();
         for path in removed {
-            self.writer.delete_term(Term::from_field_text(
-                self.fields.owner,
-                &scope::display(&path),
-            ));
+            self.writer
+                .as_ref()
+                .ok_or(CACHE_REFRESH_REQUIRED)?
+                .delete_term(Term::from_field_text(
+                    self.fields.owner,
+                    &scope::display(&path),
+                ));
             self.entries.remove(&path);
             stats.removed += 1;
         }
         if stats.changed + stats.removed > 0 {
-            self.writer.commit().map_err(error)?;
+            self.writer
+                .as_mut()
+                .ok_or(CACHE_REFRESH_REQUIRED)?
+                .commit()
+                .map_err(error)?;
             self.reader.reload().map_err(error)?;
             if let Some(persistent) = &self.persistent {
-                if let Err(e) = persistent.save(&self._index, &self.entries) {
-                    self.cache_note = Some(e.clone());
-                    stats.cache_note = Some(e);
-                }
+                persistent.save(&self._index, &self.entries)?;
             }
         }
         if stats.changed + stats.removed > 0 || self.restored > 0 {
@@ -748,7 +845,7 @@ impl Engine {
         query: &str,
         terms: &[lexicon::Concept],
     ) -> Option<usize> {
-        let phrase = find::normalize(query);
+        let phrase = find::canonical(query);
         entry
             .chunks
             .iter()
@@ -756,10 +853,11 @@ impl Engine {
             .filter(|(_, c)| anchor.is_empty() || c.anchor == anchor)
             .max_by(|(ai, a), (bi, b)| {
                 let score = |c: &Chunk| {
-                    let tokens: BTreeSet<_> = c.normalized.split_whitespace().collect();
+                    let tokens: BTreeSet<_> =
+                        find::terms(&c.normalized, true).into_iter().collect();
                     let count = terms.iter().filter(|t| t.matches(&tokens)).count();
                     (
-                        usize::from(!phrase.is_empty() && c.normalized.contains(&phrase)),
+                        usize::from(find::phrase_match(&c.normalized, &phrase)),
                         count,
                     )
                 };
@@ -769,14 +867,14 @@ impl Engine {
     }
 
     fn metadata_match(entry: &Entry, query: &str, terms: &[lexicon::Concept]) -> Option<String> {
-        let phrase = find::normalize(query);
+        let phrase = find::canonical(query);
         entry
             .hints
             .iter()
             .filter_map(|(field, value)| {
-                let normalized = find::normalize(value);
+                let normalized = find::canonical(value);
                 let exact = !phrase.is_empty() && normalized == phrase;
-                let words: BTreeSet<_> = normalized.split_whitespace().collect();
+                let words: BTreeSet<_> = find::terms(&normalized, true).into_iter().collect();
                 let all = !terms.is_empty() && terms.iter().all(|t| t.matches(&words));
                 if exact || all {
                     let (value, clipped) = scope::clip(value, 240);
@@ -808,7 +906,7 @@ impl Engine {
             return 0;
         }
         let lines: Vec<_> = chunk.text.split('\n').collect();
-        let phrase = find::normalize(query);
+        let phrase = find::canonical(query);
         let mut best = (0usize, false, 0usize);
         let mut start = 0usize;
         for i in 0..lines.len() {
@@ -829,14 +927,14 @@ impl Engine {
                 if cut && j > i {
                     break;
                 }
-                let normalized = find::normalize(part);
-                let words: BTreeSet<_> = normalized.split_whitespace().collect();
+                let normalized = find::canonical(part);
+                let words: BTreeSet<_> = find::terms(&normalized, true).into_iter().collect();
                 for (term_index, term) in terms.iter().enumerate() {
                     if term.matches(&words) {
                         covered.insert(term_index);
                     }
                 }
-                exact |= !phrase.is_empty() && normalized.contains(&phrase);
+                exact |= find::phrase_match(&normalized, &phrase);
                 used += sep + part.chars().count();
                 count += 1;
                 if cut {
@@ -974,144 +1072,189 @@ impl Engine {
         let mut groups = Vec::new();
         for query in queries {
             let terms = Self::terms(query);
-            let mut best: BTreeMap<PathBuf, (f32, usize, bool, Option<String>)> = BTreeMap::new();
-            let mut partial = false;
+            let literals = find::literal_requirements(query);
+            let mut best: BTreeMap<PathBuf, RankedCandidate> = BTreeMap::new();
             if !terms.is_empty() {
-                let minimum = terms.len();
+                // Limit retrieval work, not the evidence requirements of the query.
+                let minimum = terms.len().min(32);
+                let search_terms = &terms[..minimum];
                 let top_limit = (limit * 32).clamp(64, 320);
-                let mut top = searcher
-                    .search(
-                        &self.query(&terms, minimum),
-                        &TopDocs::with_limit(top_limit),
-                    )
-                    .map_err(error)?;
-                // Strict concept coverage first. Never reduce two concepts
-                // to one; relaxed matches remain explicitly marked candidates.
-                let relaxed = (minimum * 2).div_ceil(3).max(2);
-                if top.is_empty() && relaxed < minimum {
-                    partial = true;
-                    top = searcher
+                let phrase = find::canonical(query);
+                let canonical = find::canonical(query);
+                // Require two supporting concepts for a relaxed match.
+                let relaxed = minimum.div_ceil(2).max(2);
+                for threshold in [minimum, relaxed]
+                    .into_iter()
+                    .take(1 + usize::from(relaxed < minimum))
+                {
+                    let top = searcher
                         .search(
-                            &self.query(&terms, relaxed),
+                            &self.query(search_terms, threshold),
                             &TopDocs::with_limit(top_limit),
                         )
                         .map_err(error)?;
-                }
-                let broader = minimum.div_ceil(2).max(2);
-                if top.is_empty() && broader < relaxed {
-                    partial = true;
-                    top = searcher
-                        .search(
-                            &self.query(&terms, broader),
-                            &TopDocs::with_limit(top_limit),
-                        )
-                        .map_err(error)?;
-                }
-                let phrase = find::normalize(query);
-                for (score, address) in top {
-                    let stored: TantivyDocument = searcher.doc(address).map_err(error)?;
-                    let Some(owner) = stored.get_first(f.owner).and_then(|v| v.as_str()) else {
-                        continue;
-                    };
-                    let Some(slot) = stored
-                        .get_first(f.slot)
-                        .and_then(|v| v.as_u64())
-                        .map(|v| v as usize)
-                    else {
-                        continue;
-                    };
-                    let Some(kind) = stored.get_first(f.kind).and_then(|v| v.as_u64()) else {
-                        continue;
-                    };
-                    let Some(entry) = self.entries.get(Path::new(owner)) else {
-                        continue;
-                    };
-                    let (path, slot, route) = if kind == 1 {
-                        let Some(route) = entry.routes.get(slot) else {
+                    for (score, address) in top {
+                        let stored: TantivyDocument = searcher.doc(address).map_err(error)?;
+                        let Some(owner) = stored.get_first(f.owner).and_then(|v| v.as_str()) else {
                             continue;
                         };
-                        let Some(target) = self.entries.get(&route.target) else {
-                            continue;
-                        };
-                        let Some(slot) = Self::relevant_chunk(target, &route.anchor, query, &terms)
+                        let Some(slot) = stored
+                            .get_first(f.slot)
+                            .and_then(|v| v.as_u64())
+                            .map(|v| v as usize)
                         else {
                             continue;
                         };
-                        (route.target.clone(), slot, true)
-                    } else {
-                        (PathBuf::from(owner), slot, false)
-                    };
-                    let Some(target) = self.entries.get(&path) else {
-                        continue;
-                    };
-                    let Some(chunk) = target.chunks.get(slot) else {
-                        continue;
-                    };
-                    let hint = Self::metadata_match(target, query, &terms);
-                    let text = format!(
-                        "{} {} {}",
-                        chunk.normalized,
-                        find::normalize(&chunk.title),
-                        find::normalize(&scope::display(&path))
-                    );
-                    let tokens: BTreeSet<_> = text.split_whitespace().collect();
-                    let mut rank = score
-                        + 3.0 * terms.iter().filter(|t| t.matches(&tokens)).count() as f32
-                        + 0.25 * terms.iter().filter(|t| t.literal(&tokens)).count() as f32;
-                    if !phrase.is_empty() && chunk.normalized.contains(&phrase) {
-                        rank += 5.0;
+                        let Some(kind) = stored.get_first(f.kind).and_then(|v| v.as_u64()) else {
+                            continue;
+                        };
+                        let Some(entry) = self.entries.get(Path::new(owner)) else {
+                            continue;
+                        };
+                        let (path, slot, route) = if kind == 1 {
+                            let Some(route) = entry.routes.get(slot) else {
+                                continue;
+                            };
+                            let Some(target) = self.entries.get(&route.target) else {
+                                continue;
+                            };
+                            let Some(slot) =
+                                Self::relevant_chunk(target, &route.anchor, query, &terms)
+                            else {
+                                continue;
+                            };
+                            (route.target.clone(), slot, true)
+                        } else {
+                            (PathBuf::from(owner), slot, false)
+                        };
+                        let Some(target) = self.entries.get(&path) else {
+                            continue;
+                        };
+                        let Some(chunk) = target.chunks.get(slot) else {
+                            continue;
+                        };
+                        let hint = Self::metadata_match(target, query, &terms);
+                        let exact_identity = scope::display(&path) == query.trim()
+                            || target.hints.iter().any(|(field, value)| {
+                                matches!(*field, "id" | "aliases" | "code_refs")
+                                    && value == query.trim()
+                            })
+                            || (!literals.is_empty()
+                                && literals.iter().all(|term| {
+                                    find::literal_match(&chunk.text, term)
+                                        || find::literal_match(&scope::display(&path), term)
+                                }));
+                        let body_terms: BTreeSet<_> =
+                            find::terms(&chunk.normalized, true).into_iter().collect();
+                        let exact_phrase = if chunk.text.is_ascii() && canonical.is_ascii() {
+                            find::phrase_match(&chunk.normalized, &canonical)
+                        } else {
+                            find::phrase_match(&find::canonical(&chunk.text), &canonical)
+                        };
+                        let coverage = (
+                            exact_identity,
+                            terms.iter().filter(|t| t.matches(&body_terms)).count(),
+                            exact_phrase,
+                        );
+                        let text = format!(
+                            "{} {} {}",
+                            chunk.normalized,
+                            find::canonical(&chunk.title),
+                            find::canonical(&scope::display(&path))
+                        );
+                        let tokens: BTreeSet<_> = find::terms(&text, true).into_iter().collect();
+                        let mut rank = score
+                            + 3.0 * terms.iter().filter(|t| t.matches(&tokens)).count() as f32
+                            + 0.25 * terms.iter().filter(|t| t.literal(&tokens)).count() as f32;
+                        if find::phrase_match(&chunk.normalized, &phrase) {
+                            rank += 5.0;
+                        }
+                        if hint.as_ref().is_some_and(|h| !h.starts_with("depends_on:")) && slot == 0
+                        {
+                            rank += 8.0;
+                        }
+                        if route {
+                            rank += 2.0;
+                        }
+                        let candidate = RankedCandidate {
+                            coverage,
+                            score: rank,
+                            slot,
+                            route,
+                            hint,
+                        };
+                        if best.get(&path).is_none_or(|old| {
+                            candidate
+                                .relevance(old)
+                                .then_with(|| old.slot.cmp(&candidate.slot))
+                                .is_gt()
+                        }) {
+                            best.insert(path, candidate);
+                        }
                     }
-                    if hint.as_ref().is_some_and(|h| !h.starts_with("depends_on:")) && slot == 0 {
-                        rank += 8.0;
-                    }
-                    if route {
-                        rank += 2.0;
-                    }
-                    if best
-                        .get(&path)
-                        .is_none_or(|old| rank > old.0 || (rank == old.0 && slot < old.1))
-                    {
-                        best.insert(path, (rank, slot, route, hint));
+                    if best.values().any(|candidate| {
+                        candidate.coverage.0 || candidate.coverage.1 == terms.len()
+                    }) {
+                        break;
                     }
                 }
             }
             let count = best.len();
             let mut ranked: Vec<_> = best.into_iter().collect();
-            ranked.sort_by(|a, b| b.1 .0.total_cmp(&a.1 .0).then_with(|| a.0.cmp(&b.0)));
+            ranked.sort_by(|(path, candidate), (other_path, other)| {
+                other
+                    .relevance(candidate)
+                    .then_with(|| path.cmp(other_path))
+            });
+            let ambiguous = ranked
+                .first()
+                .zip(ranked.get(1))
+                .is_some_and(|(first, second)| first.1.relevance(&second.1).is_eq());
             let mut hits: Vec<_> = ranked
                 .into_iter()
                 .take(limit)
-                .filter_map(|(path, (_, slot, route, hint))| {
-                    let mut hit =
-                        self.evidence(&path, slot, max_chars, hint, route, None, query, &terms)?;
-                    let text = find::normalize(&hit.text);
-                    let tokens: BTreeSet<_> = text.split_whitespace().collect();
-                    let missing: Vec<_> = terms.iter().filter(|t| !t.matches(&tokens)).collect();
-                    if !missing.is_empty() {
-                        let list = missing.iter().take(6)
-                            .map(|t| t.originals.join("/"))
-                            .collect::<Vec<_>>().join(", ");
-                        let more = if missing.len() > 6 { ", …" } else { "" };
-                        hit.match_note = Some(format!(
-                            "partial evidence; terms not in excerpt: {list}{more}; refine missing evidence"
-                        ));
-                    } else if partial {
-                        hit.match_note = Some("partial lexical match; verify evidence".into());
-                    } else if terms
+                .filter_map(|(path, candidate)| {
+                    let mut hit = self.evidence(
+                        &path,
+                        candidate.slot,
+                        max_chars,
+                        candidate.hint,
+                        candidate.route,
+                        None,
+                        query,
+                        &terms,
+                    )?;
+                    let text = find::canonical(&hit.text);
+                    let tokens: BTreeSet<_> = find::terms(&text, true).into_iter().collect();
+                    let mut missing: Vec<_> = terms
                         .iter()
-                        .any(|t| t.matches(&tokens) && !t.literal(&tokens))
-                    {
-                        hit.match_note =
-                            Some("technical vocabulary match (PT/EN); verify meaning".into());
-                    }
+                        .filter(|t| !t.matches(&tokens))
+                        .map(|t| t.originals.join("/"))
+                        .collect();
+                    missing.extend(
+                        literals
+                            .iter()
+                            .filter(|term| {
+                                !find::literal_match(&hit.text, term)
+                                    && !find::literal_match(&hit.path, term)
+                            })
+                            .cloned(),
+                    );
+                    let labels: Vec<_> = missing.iter().map(String::as_str).collect();
+                    let vocabulary = terms
+                        .iter()
+                        .any(|t| t.matches(&tokens) && !t.literal(&tokens));
+                    hit.match_note = find::evidence_note(&labels, ambiguous, vocabulary);
                     Some(hit)
                 })
                 .collect();
+            let match_status = find::MatchStatus::from_hits(&hits, ambiguous);
             let extra = self.expand(&hits, query, &terms, related, max_chars);
             hits.extend(extra);
             groups.push(find::Group {
                 query: query.clone(),
                 candidates: count,
+                match_status,
                 hits,
             });
         }
@@ -1197,6 +1340,7 @@ pub struct ImpactReport {
     pub incomplete: bool,
     pub truncated: bool,
     pub source_analysis: crate::code::CodeReport,
+    pub index: RefreshStats,
 }
 impl Engine {
     pub fn impact(
@@ -1436,14 +1580,14 @@ impl Engine {
             incomplete,
             truncated: total > limit,
             source_analysis,
+            index: self.stats.clone(),
         })
     }
 }
 
-/// Explicit host opt-in only. Never infer a persistent cache from a project
-/// document or from model-supplied MCP arguments.
+/// Host path selection only. Project consent is verified before opening storage.
 pub(crate) fn host_cache_dir(explicit: Option<PathBuf>) -> Option<PathBuf> {
-    explicit.or_else(|| std::env::var_os("DOCATLAS_CACHE_DIR").map(PathBuf::from))
+    crate::index_cache::override_path(explicit)
 }
 
 /// Single workspace/scope cache. Drop the entire index on a refresh failure
@@ -1454,7 +1598,27 @@ pub struct Cache {
     symbols: Option<crate::code::SymbolIndex>,
     cache_dir: Option<PathBuf>,
 }
+/// A query owns its reader and consent lease only until evidence is returned.
+/// Memory-only engines remain reusable for the rest of the MCP session.
+pub struct EngineAccess<'a>(&'a mut Option<Engine>);
+impl std::ops::Deref for EngineAccess<'_> {
+    type Target = Engine;
+    fn deref(&self) -> &Engine {
+        self.0.as_ref().expect("engine")
+    }
+}
+impl Drop for EngineAccess<'_> {
+    fn drop(&mut self) {
+        if self.0.as_ref().is_some_and(|engine| engine.disk_loaded) {
+            self.0.take();
+        }
+    }
+}
+
 impl Cache {
+    pub(crate) fn status(&self, root: &Path) -> serde_json::Value {
+        crate::index_cache::status(root, self.cache_dir.clone())
+    }
     pub fn persistent(cache_dir: Option<PathBuf>) -> Self {
         Self {
             engine: None,
@@ -1488,7 +1652,7 @@ impl Cache {
         &mut self,
         project: scope::Project,
         max_files: usize,
-    ) -> Result<&Engine, String> {
+    ) -> Result<EngineAccess<'_>, String> {
         if self.engine.as_ref().is_none_or(|e| e.project != project) {
             self.engine = None;
             self.engine = Some(Engine::with_cache(project, self.cache_dir.as_deref())?);
@@ -1500,7 +1664,7 @@ impl Cache {
                 return Err(e);
             }
         }
-        Ok(self.engine.as_ref().expect("engine"))
+        Ok(EngineAccess(&mut self.engine))
     }
 }
 

@@ -755,10 +755,25 @@ fn optional_metadata_warnings_and_shared_aliases() {
 
 #[test]
 fn persistent_cache_restores_and_updates_across_processes() {
-    let d = TempDir::new().unwrap();
-    let cache = TempDir::new().unwrap();
-    let r = d.path();
-    let cache_path = cache.path().to_str().unwrap();
+    let temp = TempDir::new().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let root = base.join("project");
+    let cache = base.join("cache");
+    let config = base.join("policy");
+    let r = root.as_path();
+    let cache_path = cache.to_str().unwrap();
+    let run = |project: &Path, subcommand: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_docatlas"))
+            .env("DOCATLAS_METRICS", "0")
+            .env("DOCATLAS_CACHE_CONFIG_DIR", &config)
+            .env_remove("DOCATLAS_CACHE_DIR")
+            .arg(subcommand)
+            .arg("--root")
+            .arg(project)
+            .args(args)
+            .output()
+            .unwrap()
+    };
     put(r, "docs/a.md", "# Auth\n\nSession token: OLD-731.\n");
     put(r, "docs/b.md", "# Other\n\nOther evidence.\n");
     let args = [
@@ -770,6 +785,15 @@ fn persistent_cache_restores_and_updates_across_processes() {
         "--limit",
         "1",
     ];
+    let denied = data(&run(r, "find", &args));
+    assert_eq!(denied["index"]["persistent"], false, "{denied}");
+    assert!(!cache.exists() && !config.exists());
+    let enabled = run(r, "cache", &["enable", "--cache-dir", cache_path, "--yes"]);
+    assert!(
+        enabled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&enabled.stderr)
+    );
     let first = run(r, "find", &args);
     let a = data(&first);
     assert!(first.status.success(), "{a}");
@@ -781,6 +805,30 @@ fn persistent_cache_restores_and_updates_across_processes() {
     assert_eq!(b["index"]["restored"], 2, "{b}");
     assert_eq!(b["index"]["reused"], 2, "{b}");
     assert_eq!(b["index"]["changed"], 0);
+    std::thread::scope(|scope| {
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    (0..25)
+                        .filter(|_| {
+                            let r = data(&run(r, "find", &args));
+                            r["index"]["persistent"] == true
+                                && r["index"]["restored"] == 2
+                                && r["index"]["changed"] == 0
+                        })
+                        .count()
+                })
+            })
+            .collect();
+        let reused: usize = readers
+            .into_iter()
+            .map(|reader| reader.join().unwrap())
+            .sum();
+        assert!(
+            reused > 95,
+            "only {reused} of 100 warm queries reused the index"
+        );
+    });
     put(r, "docs/a.md", "# Auth\n\nSession token: NEW-731.\n");
     fs::remove_file(r.join("docs/b.md")).unwrap();
     let third = run(r, "find", &args);
@@ -822,6 +870,16 @@ fn persistent_cache_restores_and_updates_across_processes() {
     assert!(fallback.status.success(), "{report}");
     assert_eq!(report["index"]["persistent"], false);
     assert!(!inside.exists());
+    assert!(run(r, "cache", &["disable"]).status.success());
+    let after_disable = data(&run(r, "find", &args));
+    assert_eq!(after_disable["index"]["persistent"], false);
+    let retained = data(&run(r, "cache", &["stats"]));
+    assert!(retained["bytes"].as_u64().unwrap() > 0);
+    assert_eq!(
+        data(&run(r, "cache", &["clear", "--project", "--yes"]))["cleared"],
+        true
+    );
+    assert_eq!(data(&run(r, "cache", &["stats"]))["bytes"], 0);
 }
 
 #[test]
@@ -1332,7 +1390,7 @@ fn run_diagnostics(args: &[&str]) -> Output {
 }
 
 fn setup_guide(hub: &str) -> String {
-    let adoption = include_str!("../plugins/doc-atlas/references/adocao.md");
+    let adoption = include_str!("../plugins/doc-atlas/references/adoption.md");
     let start = "<!-- doc-atlas:agents -->";
     let end = "<!-- /doc-atlas:agents -->";
     let body = adoption
@@ -1434,12 +1492,42 @@ fn setup_status_is_read_only_and_requires_each_check() {
         english_guide.replace("in the same call", "in different calls"),
     );
     assert_eq!(check()["agents"], "incomplete_guide");
-    for altered in [
-        english_guide.replace("- Batch", "- Never batch"),
-        english_guide.replace("use `docatlas context", "never use `docatlas context"),
-        guide.replace("agrupe fatos documentais", "não agrupe fatos documentais"),
-        guide.replace("use `docatlas context", "não use `docatlas context"),
+    let portuguese_guide = "<!-- doc-atlas:agents -->\n<!-- doc-atlas:guide-version: 6 -->\n## DocAtlas\n\n- **Obrigatório:** chame `project_context` primeiro para assuntos ou código desconhecidos, vários arquivos, código e documentação, impacto ou auditoria.\n- Na mesma chamada, agrupe fatos documentais em `queries` e identificadores de código em `symbols`. Use `changed` para impacto e `audit_index` para auditoria.\n- **Fallback obrigatório:** se o MCP falhar, use `docatlas context --brief` e o [índice](docs/README.md).\n- **Exceções:** perguntas gerais, caminhos conhecidos simples e contexto suficiente.\n<!-- /doc-atlas:agents -->";
+    put(root, "AGENTS.md", portuguese_guide);
+    assert_eq!(check()["status"], "up_to_date");
+    for (original, altered) in [
+        (
+            english_guide,
+            english_guide.replace("- Batch", "- Never batch"),
+        ),
+        (
+            english_guide,
+            english_guide.replace("use `docatlas context", "never use `docatlas context"),
+        ),
+        (
+            guide.as_str(),
+            guide.replace(
+                "batch documentation facts",
+                "never batch documentation facts",
+            ),
+        ),
+        (
+            guide.as_str(),
+            guide.replace("use `docatlas context", "do not use `docatlas context"),
+        ),
+        (
+            portuguese_guide,
+            portuguese_guide.replace("agrupe fatos documentais", "não agrupe fatos documentais"),
+        ),
+        (
+            portuguese_guide,
+            portuguese_guide.replace("use `docatlas context", "não use `docatlas context"),
+        ),
     ] {
+        assert_ne!(
+            altered, original,
+            "negative guide mutation must change its fixture"
+        );
         put(root, "AGENTS.md", altered);
         assert_eq!(check()["agents"], "incomplete_guide");
     }

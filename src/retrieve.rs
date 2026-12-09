@@ -168,19 +168,19 @@ pub fn section_selected(
                 .find(|h| h.anchor == wanted)
                 .ok_or_else(|| format!("heading not found: {wanted}"))?
         } else {
-            let wanted = crate::find::normalize(title.unwrap_or_default());
+            let wanted = crate::find::canonical(title.unwrap_or_default());
             if wanted.is_empty() {
                 return Err("heading title must not be empty".into());
             }
             let exact: Vec<_> = doc
                 .headings
                 .iter()
-                .filter(|h| crate::find::normalize(&h.title) == wanted)
+                .filter(|h| crate::find::canonical(&h.title) == wanted)
                 .collect();
             let matches = if exact.is_empty() {
                 doc.headings
                     .iter()
-                    .filter(|h| crate::find::normalize(&h.title).contains(&wanted))
+                    .filter(|h| crate::find::canonical(&h.title).contains(&wanted))
                     .collect()
             } else {
                 exact

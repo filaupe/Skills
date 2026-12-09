@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 pub const START: &str = "<!-- doc-atlas:index -->";
 pub const END: &str = "<!-- /doc-atlas:index -->";
-pub const HEADER: &str = "| Assunto | Quando consultar | Documento / seção |";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Heading {
@@ -180,8 +179,8 @@ fn managed_table(text: &str, markers: &[(bool, usize)]) -> Option<Result<Vec<Lin
     let Some((_, header)) = nonempty.next() else {
         return Some(Err("missing index table".into()));
     };
-    if header.trim() != HEADER
-        && header.trim() != "| Topic | When to consult | Document / section |"
+    if !cells(header)
+        .is_some_and(|cells| cells.len() == 3 && cells.iter().all(|cell| !cell.trim().is_empty()))
     {
         return Some(Err("invalid index table header".into()));
     }

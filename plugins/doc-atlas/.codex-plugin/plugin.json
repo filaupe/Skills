@@ -1,7 +1,7 @@
 {
     "name":  "doc-atlas",
-    "version":  "0.8.0-beta.4",
-    "description":  "Configure, audite e mantenha a documentação de projetos com três skills especializadas e inteligência de contexto local compartilhada.",
+    "version":  "0.8.0-beta.5",
+    "description":  "Configure, audit, and maintain project documentation with three specialized skills and shared local context intelligence.",
     "license":  "Unlicense",
     "keywords":  [
                      "documentation",
@@ -12,13 +12,13 @@
     "skills":  "./skills/",
     "interface":  {
                       "displayName":  "DocAtlas",
-                      "shortDescription":  "Setup, auditoria e manutenção documental",
-                      "longDescription":  "Use DocAtlas Setup para adoção/migração, DocAtlas Audit para diagnóstico somente leitura e DocAtlas Maintain para atualização incremental. Todas compartilham o núcleo Rust, o MCP e o protocolo do AGENTS.md.",
+                      "shortDescription":  "Documentation setup, audit, and maintenance",
+                      "longDescription":  "Use DocAtlas Setup for adoption and migration, DocAtlas Audit for read-only diagnosis, and DocAtlas Maintain for incremental updates. They share the Rust core, MCP, and client project guides.",
                       "category":  "Developer Tools",
                       "defaultPrompt":  [
-                                            "Use $doc-atlas-setup para adotar ou migrar este projeto: organize a documentação, atualize o AGENTS.md e valide a estrutura.",
-                                            "Use $doc-atlas-audit para verificar cobertura, links, índices e consistência da documentação sem modificar arquivos.",
-                                            "Use $doc-atlas-maintain para atualizar somente a documentação e os índices afetados pelas mudanças atuais."
+                                            "Use $doc-atlas-setup to adopt or migrate this project: organize documentation, update the client project guide, and validate its structure.",
+                                            "Use $doc-atlas-audit to check documentation coverage, links, indexes, and consistency without modifying files.",
+                                            "Use $doc-atlas-maintain to update only the documentation and indexes affected by the current changes."
                                         ]
                   }
 }

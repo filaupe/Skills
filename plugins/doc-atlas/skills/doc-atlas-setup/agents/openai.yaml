@@ -1,4 +1,4 @@
 interface:
   display_name: "DocAtlas Setup"
-  short_description: "Configurar, organizar e migrar documentação"
-  default_prompt: "Use $doc-atlas-setup para adotar ou migrar este projeto: organize a documentação, atualize o AGENTS.md e valide a estrutura."
+  short_description: "Configure, organize, and migrate documentation"
+  default_prompt: "Use $doc-atlas-setup to adopt or migrate this project: organize documentation, update the client project guide, and validate its structure."

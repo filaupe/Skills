@@ -14,6 +14,46 @@ const END: &str = "<!-- /doc-atlas:agents -->";
 const VERSION: &str = "<!-- doc-atlas:guide-version: ";
 const DEFAULT_HUB: &str = "docs/README.md";
 
+pub(crate) fn client_status(root: &Path, mut result: Value, client: &str) -> Result<Value, String> {
+    if !matches!(client, "codex" | "claude" | "antigravity") {
+        return Err("invalid client".into());
+    }
+    let _ = root;
+    let guide_status = result["agents"].as_str().unwrap_or("unchecked").to_owned();
+    let docs_ok = result["schema"] == "valid"
+        && result["hub_status"] == "valid"
+        && result["readme"] == "integrated";
+    result["documentation_status"] = json!(if docs_ok {
+        "current"
+    } else {
+        "needs_attention"
+    });
+    result["client"] = json!(client);
+    result["client_guide_status"] = json!(guide_status);
+    result["client_availability"] = json!("unknown");
+    if client == "claude" {
+        let blocked = result["status"] == "blocked"
+            || matches!(
+                guide_status.as_str(),
+                "unreadable" | "conflicting_markers" | "future_version"
+            )
+            || matches!(
+                result["schema"].as_str(),
+                Some("unchecked" | "invalid" | "future")
+            );
+        let status = if blocked {
+            "blocked"
+        } else if docs_ok && guide_status == "current" {
+            "up_to_date"
+        } else {
+            "needs_setup"
+        };
+        result["status"] = json!(status);
+        result["changes_required"] = json!(status != "up_to_date");
+    }
+    Ok(result)
+}
+
 struct Guide<'a> {
     version: Option<u32>,
     body: &'a str,
@@ -177,6 +217,7 @@ fn current_guide(
                     "use primeiro project context",
                     "use project context primeiro",
                     "call project context first",
+                    "call project context on the docatlas mcp server first",
                     "use project context first",
                     "first call project context",
                     "first use project context",
@@ -190,6 +231,7 @@ fn current_guide(
                     "codigo docs",
                     "codigo e documentacao",
                     "code and docs",
+                    "code docs",
                     "code and documentation",
                 ]
                 .iter()
@@ -212,6 +254,7 @@ fn current_guide(
                         "desconhecida",
                         "desconhecidas",
                         "unknown",
+                        "unfamiliar",
                     ])
                     && any(&["impacto", "impact"])
                     && any(&["auditoria", "audit", "audits"])
@@ -276,9 +319,11 @@ pub(crate) fn check_with_policy(
     index: Option<&Path>,
     scopes: &[PathBuf],
     policy: &crate::mcp_link_policy::LinkPolicy,
+    cache: Option<&validate::Cache>,
+    client: Option<&str>,
 ) -> Result<Value, String> {
     let roots = policy.load()?;
-    let mut result = check_with_link_roots(root, index, scopes, &roots).map_err(|e| {
+    let mut result = check(root, index, scopes, &roots, cache, client).map_err(|e| {
         if roots.is_empty() {
             e
         } else {
@@ -301,12 +346,36 @@ pub(crate) fn check_with_link_roots(
     index: Option<&Path>,
     scopes: &[PathBuf],
     trusted_roots: &[String],
+    client: Option<&str>,
+) -> Result<Value, String> {
+    check(root, index, scopes, trusted_roots, None, client)
+}
+
+fn check(
+    root: &Path,
+    index: Option<&Path>,
+    scopes: &[PathBuf],
+    trusted_roots: &[String],
+    cache: Option<&validate::Cache>,
+    client: Option<&str>,
 ) -> Result<Value, String> {
     let project = scope::Project::new(root, &[], &[])?;
     let link_roots = scope::LinkRoots::new(&project, root, trusted_roots)?;
     let link_root_labels = link_roots.labels();
-    let agents_path = Path::new("AGENTS.md");
-    let agents = optional_read(&project, agents_path);
+    let agents_path = Path::new(if client == Some("claude") {
+        "CLAUDE.md"
+    } else {
+        "AGENTS.md"
+    });
+    let agents = optional_read(&project, agents_path).map(|text| {
+        text.map(|text| {
+            if client == Some("claude") {
+                text.replace("doc-atlas:claude", "doc-atlas:agents")
+            } else {
+                text
+            }
+        })
+    });
     let guide = match &agents {
         Ok(Some(agents)) => managed_guide(agents),
         _ => Ok(None),
@@ -426,6 +495,7 @@ pub(crate) fn check_with_link_roots(
                     false,
                 )
                 .with_link_roots(link_roots)
+                .with_cache(cache)
                 .run();
                 let status = if result.ok { "valid" } else { "invalid" };
                 report = Some(result);
@@ -455,6 +525,14 @@ pub(crate) fn check_with_link_roots(
         "link_roots": link_root_labels,
     });
     if let Some(report) = report {
+        if let Some(status) = &report.validation_cache {
+            if cache.is_none()
+                || status.mode != "full"
+                || std::env::var_os("DOCATLAS_VALIDATION_CACHE_DIR").is_some()
+            {
+                result["validation_cache"] = json!(status);
+            }
+        }
         result["error_count"] = json!(report.error_count);
         result["warning_count"] = json!(report.warning_count);
         result["warning_counts"] = json!(report.warning_counts);
@@ -468,4 +546,25 @@ pub(crate) fn check_with_link_roots(
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_specific_projection_preserves_blocked_inspection() {
+        let result = client_status(
+            Path::new("."),
+            json!({
+                "status": "blocked", "schema": "valid", "hub_status": "valid",
+                "readme": "unreadable", "agents": "current"
+            }),
+            "claude",
+        )
+        .unwrap();
+        assert_eq!(result["status"], "blocked");
+        assert_eq!(result["documentation_status"], "needs_attention");
+        assert_eq!(result["changes_required"], true);
+    }
 }

@@ -9,7 +9,7 @@ use std::{
 };
 
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 const MAX_BYTES: u64 = 32 * 1024;
 const MAX_ROOTS: usize = 32;
@@ -411,7 +411,7 @@ fn open_policy_file(path: &Path, _before: &Metadata) -> Result<File, String> {
 }
 
 #[cfg(unix)]
-fn private_unix(metadata: &Metadata, directory: bool) -> bool {
+pub(crate) fn private_unix(metadata: &Metadata, directory: bool) -> bool {
     use std::os::unix::fs::MetadataExt;
 
     unsafe extern "C" {

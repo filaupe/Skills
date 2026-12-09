@@ -11,6 +11,24 @@ pub enum Intent {
     MixedSymbols(Vec<String>),
     MixedFiles(Vec<String>),
 }
+
+pub fn decompose(request: String) -> Vec<String> {
+    if request.chars().count() > 1000 {
+        return vec![request];
+    }
+    let questions: Vec<_> = request
+        .split(['?', '？', '؟'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .take(9)
+        .collect();
+    if (2..=8).contains(&questions.len()) {
+        questions.into_iter().map(str::to_owned).collect()
+    } else {
+        vec![request]
+    }
+}
+
 fn tokens(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| {
         c.is_whitespace()

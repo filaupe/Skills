@@ -46,6 +46,7 @@ pub fn search(results: &[(String, retrieve::SearchResult)]) {
 
 pub fn find(result: &find::FindResult) {
     for group in &result.groups {
+        metric_println!("[match: {}]", group.match_status.as_str());
         if result.groups.len() > 1 {
             metric_println!("? {}", safe(&group.query));
         }
