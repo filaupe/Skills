@@ -8,6 +8,7 @@ param(
  [Parameter(Mandatory,ParameterSetName='Apply')][string]$Plan,
  [Parameter(ParameterSetName='Apply')][string]$Binary,
  [Parameter(ParameterSetName='Apply')][string[]]$LinkRoot=@(),
+ [Parameter(ParameterSetName='Apply')][ValidateSet('codex','claude','antigravity')][string]$Client,
  [Parameter(Mandatory,ParameterSetName='Recover')][switch]$Recover
 )
 $ErrorActionPreference='Stop'
@@ -69,8 +70,57 @@ function LoadJson([string]$path){
  if(!(Test-Path -LiteralPath $p -PathType Leaf) -or (Get-Item -LiteralPath $p).Length -gt 16MB){throw 'Missing or oversized JSON plan/journal'}
  return [IO.File]::ReadAllText($p)|ConvertFrom-Json
 }
+function PlanClient($p){
+ if($p.PSObject.Properties.Name -notcontains 'client'){return 'codex'}
+ if($p.client -notin @('codex','claude','antigravity')){throw 'Unsupported plan client'}
+ return [string]$p.client
+}
+function GuideName($p){if((PlanClient $p) -eq 'claude'){return 'CLAUDE.md'};return 'AGENTS.md'}
+function GuideMarker($p){if((PlanClient $p) -eq 'claude'){return 'claude'};return 'agents'}
+function GuideParts([string]$text,[string]$marker,[bool]$required){
+ $open="<!-- doc-atlas:$marker -->";$close="<!-- /doc-atlas:$marker -->"
+ $openCount=[regex]::Matches($text,[regex]::Escape($open)).Count
+ $closeCount=[regex]::Matches($text,[regex]::Escape($close)).Count
+ if(!$openCount -and !$closeCount -and !$required){return [pscustomobject]@{managed=$false;prefix=$text;suffix=''}}
+ if($openCount -ne 1 -or $closeCount -ne 1){throw 'Integration guide missing or duplicated'}
+ $start=$text.IndexOf($open,[StringComparison]::Ordinal);$end=$text.IndexOf($close,[StringComparison]::Ordinal)
+ if($end -le $start){throw 'Malformed managed guide markers'}
+ $end+=$close.Length;$block=$text.Substring($start,$end-$start)
+ $versions=[regex]::Matches($block,'<!-- doc-atlas:guide-version: ([0-9]+) -->')
+ if($versions.Count -gt 1 -or ($versions.Count -eq 1 -and [long]$versions[0].Groups[1].Value -gt 6)){throw 'Conflicting or future managed guide version'}
+ if($required -and ($versions.Count -ne 1 -or $versions[0].Groups[1].Value -ne '6' -or !$block.Contains('project_context'))){throw 'Current integration guide required'}
+ return [pscustomobject]@{managed=$true;prefix=$text.Substring(0,$start);suffix=$text.Substring($end)}
+}
+function WithoutKnownLegacyGuide([string]$text){
+ # Preserve the published Portuguese policy verbatim for exact migration recognition.
+ # Unknown variants remain custom content and are never removed automatically.
+ $lines=@('## Documentação','','- Use [docs/README.md](docs/README.md) como índice documental único.','- Escolha o assunto no índice e abra diretamente o documento ou seção pertinente.','- Consulte relacionados e acervos somente quando necessários; não percorra dependências automaticamente.','- Preserve fatos, autoria, IDs e links; registre decisões arquiteturais materiais em ADR.','- Atualize esta seção somente quando mudar a política documental.')
+ $pattern='(?m)^'+(($lines|ForEach-Object{[regex]::Escape($_)}) -join '\r?\n')+'(?=\r?$)'
+ $matches=[regex]::Matches($text,$pattern)
+ if($matches.Count -eq 1){return [regex]::Replace($text,$pattern,'')}
+ return $text
+}
+function CheckGuidePreservation([string]$currentRoot,[string]$nextRoot,$p){
+ $name=GuideName $p
+ if(!(@($p.files|Where-Object {$_.path -ieq $name})).Count){return}
+ $current=ResolveFile $currentRoot $name;$next=ResolveFile $nextRoot $name
+ if(!(Test-Path -LiteralPath $current -PathType Leaf)){return}
+ # Decode strictly without stripping a UTF-8 BOM so preservation includes it.
+ $utf8Strict=[Text.UTF8Encoding]::new($false,$true)
+ $before=$utf8Strict.GetString([IO.File]::ReadAllBytes($current))
+ $after=$utf8Strict.GetString([IO.File]::ReadAllBytes($next))
+ $marker=GuideMarker $p
+ $oldParts=GuideParts $before $marker $false
+ $newParts=GuideParts $after $marker $true
+ if($oldParts.managed){
+  if((WithoutKnownLegacyGuide $oldParts.prefix) -cne $newParts.prefix -or (WithoutKnownLegacyGuide $oldParts.suffix) -cne $newParts.suffix){throw 'Custom instructions outside the managed guide must remain byte-identical'}
+ }elseif(!($newParts.prefix+$newParts.suffix).Contains((WithoutKnownLegacyGuide $before))){
+  throw 'Existing custom instructions must be preserved'
+ }
+}
 function CheckPlan($p){
  if($p.plan_schema -ne 1 -or $p.mode -notin @('migration','integration')){throw 'Unsupported plan schema or mode'}
+ $guideName=GuideName $p
  $scopeList=@($p.scopes);if(!$scopeList.Count -or $scopeList.Count -gt 64){throw 'Explicit documentation scopes required'}
  $scopes=@($scopeList|ForEach-Object{Rel ([string]$_)})
  $index=Rel ([string]$p.index)
@@ -81,9 +131,9 @@ function CheckPlan($p){
  foreach($f in $files){
   $rel=Rel ([string]$f.path)
   if(!$seen.Add($rel)){throw 'Duplicate plan path'}
-  $rootFile=$rel -in @('AGENTS.md','README.md')
-  if(!$rootFile -and ($rel -notmatch '(?i)\.(md|markdown)$' -or !(@($scopes|Where-Object {$rel.StartsWith($_+'/',[StringComparison]::OrdinalIgnoreCase)})).Count)){throw 'Only scoped Markdown and root AGENTS/README may change'}
-  if($p.mode -eq 'integration' -and !$rootFile){throw 'Integration plan can modify only root AGENTS/README'}
+  $rootFile=$rel -in @($guideName,'README.md')
+  if(!$rootFile -and ($rel -notmatch '(?i)\.(md|markdown)$' -or !(@($scopes|Where-Object {$rel.StartsWith($_+'/',[StringComparison]::OrdinalIgnoreCase)})).Count)){throw 'Only scoped Markdown and the selected root guide/README may change'}
+  if($p.mode -eq 'integration' -and !$rootFile){throw 'Integration plan can modify only the selected root guide/README'}
   if($f.PSObject.Properties.Name -notcontains 'before' -or ($null -ne $f.before -and !(Hex $f.before)) -or !(Hex $f.after)){throw 'Plan requires before hash/null and after hash'}
  }
 }
@@ -91,13 +141,13 @@ function Validate([string]$root,$p){
  if($p.mode -eq 'integration'){
   $hub=ResolveFile $root $p.index
   if(!(Test-Path -LiteralPath $hub -PathType Leaf)){throw 'Integration requires an existing hub'}
-  $guide=ResolveFile $root 'AGENTS.md'
-  if(!(Test-Path -LiteralPath $guide -PathType Leaf)){throw 'Integration must install AGENTS.md'}
+  $guide=ResolveFile $root (GuideName $p)
+  if(!(Test-Path -LiteralPath $guide -PathType Leaf)){throw 'Integration must install the selected client guide'}
   $text=[IO.File]::ReadAllText($guide)
-  if(([regex]::Matches($text,'<!-- doc-atlas:agents -->')).Count -ne 1 -or ([regex]::Matches($text,'<!-- /doc-atlas:agents -->')).Count -ne 1 -or $text.IndexOf('<!-- /doc-atlas:agents -->') -le $text.IndexOf('<!-- doc-atlas:agents -->') -or !$text.Contains('<!-- doc-atlas:guide-version: 6 -->') -or !$text.Contains('project_context')){throw 'Integration guide missing or duplicated'}
+  [void](GuideParts $text (GuideMarker $p) $true)
   return
  }
- $args=@('validate','--root',$root,'--index',[string]$p.index,'--max-issues','10000')
+ $args=@('validate','--force','--root',$root,'--index',[string]$p.index,'--max-issues','10000')
  foreach($scope in @($p.scopes)){$args+=@('--scope',[string]$scope)}
  foreach($trusted in $LinkRoot){$args+="--link-root=$trusted"}
  $result=& $script:validator @args
@@ -253,6 +303,10 @@ $staged=Root $StagedRoot $true
 if((IsBelow $staged $root) -or (IsBelow $root $staged) -or (IsBelow $journal $staged) -or (IsBelow $staged $journal)){throw 'Staging, journal and project must be separate'}
 if(Test-Path -LiteralPath $journal){throw 'Use a new journal directory or explicit recovery'}
 $p=LoadJson $Plan
+if($PSBoundParameters.ContainsKey('Client')){
+ if($p.PSObject.Properties.Name -contains 'client' -and $p.client -ne $Client){throw 'CLI client conflicts with plan client'}
+ $p|Add-Member -NotePropertyName client -NotePropertyValue $Client -Force
+}
 CheckPlan $p
 if($p.mode -eq 'migration'){
  if(!$Binary){$arch=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant();$Binary=Join-Path (Split-Path $PSScriptRoot -Parent) "bin/windows-$arch/docatlas.exe"}
@@ -270,6 +324,7 @@ foreach($f in @($p.files)){
 }
 if($already -and $pending.Count){throw 'Mixed before/after state; inspect prior journal instead of applying'}
 if(!$pending.Count){Validate $root $p;'NO_CHANGE: already applied or empty plan';return}
+CheckGuidePreservation $root $staged $p
 Validate $staged $p
 # Record all affected paths and missing parent directories before any writes.
 $dirs=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)

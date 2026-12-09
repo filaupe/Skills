@@ -246,3 +246,138 @@ fn unreviewed_pair_is_excluded_until_both_outcomes_are_explicit() {
     assert_eq!(report["groups"][0]["summary"]["pending_review"], 0);
     assert_eq!(report["groups"][0]["summary"]["runs"], 2);
 }
+
+#[test]
+fn interrupted_client_streams_keep_unknown_totals_and_exclude_stale_completion() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let claude = log(
+        root,
+        "claude-interrupted.jsonl",
+        &[
+            json!({"type":"system","subtype":"init","session_id":"interrupted-claude","model":"test"}),
+            json!({"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"mcp__docatlas__project_context"}]}}),
+        ],
+    );
+    let row = parsed(import(root, "claude", &claude, None));
+    assert_eq!(row["completed"], false);
+    assert!(row["usage"]["input_tokens"].is_null());
+    assert_eq!(row["usage"]["docatlas_calls"], 1);
+
+    let agy = log(
+        root,
+        "agy-interrupted.jsonl",
+        &[
+            json!({"event":"init","conversation_id":"interrupted-agy","init":{"model":"test"}}),
+            json!({"event":"result","result":{"status":"SUCCESS","conversation_id":"interrupted-agy","usage":{"input_tokens":20,"output_tokens":5,"total_tokens":25}}}),
+            json!({"event":"step_update","step_update":{"conversation_id":"interrupted-agy","step_type":"user_input","state":"DONE","step_index":3}}),
+        ],
+    );
+    let row = parsed(import(root, "antigravity", &agy, None));
+    assert_eq!(row["completed"], false);
+    assert_eq!(row["usage"]["input_tokens"], 20);
+    let agy = log(
+        root,
+        "agy-no-result.jsonl",
+        &[
+            json!({"event":"init","conversation_id":"no-result-agy","init":{"model":"test"}}),
+            json!({"event":"step_update","step_update":{"step_type":"agent_response","state":"ACTIVE","step_index":1,"usage":{"input_tokens":900}}}),
+        ],
+    );
+    let row = parsed(import(root, "antigravity", &agy, None));
+    assert_eq!(row["completed"], false);
+    assert!(row["usage"]["input_tokens"].is_null());
+}
+
+#[test]
+fn changing_models_cannot_be_certified_as_a_single_model_pair() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let file = log(
+        root,
+        "multiple-models.jsonl",
+        &[
+            json!({"type":"session_meta","payload":{"id":"multiple-models","model_provider":"example"}}),
+            json!({"type":"turn_context","payload":{"model":"first"}}),
+            json!({"type":"token_usage_record","payload":{"turn_id":"a","turn_token_usage":{"input_tokens":10,"output_tokens":2}}}),
+            json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"a"}}),
+            json!({"type":"turn_context","payload":{"model":"m-test"}}),
+            json!({"type":"token_usage_record","payload":{"turn_id":"b","turn_token_usage":{"input_tokens":10,"output_tokens":2}}}),
+            json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"b"}}),
+        ],
+    );
+    let row = parsed(import(root, "codex", &file, None));
+    assert!(row["model"].is_null(), "{row}");
+    assert_eq!(row["usage"]["input_tokens"], 20);
+    let proof = manifest(
+        root,
+        "multiple-models-manifest.json",
+        "model-pair",
+        "control",
+        true,
+    );
+    assert!(!import(root, "codex", &file, Some(&proof)).status.success());
+
+    let claude = log(
+        root,
+        "claude-multiple-models.json",
+        &[
+            json!({"type":"result","subtype":"success","is_error":false,"session_id":"claude-multiple",
+            "usage":{"input_tokens":20,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},
+            "modelUsage":{"first":{"inputTokens":10},"m-test":{"inputTokens":10}}}),
+        ],
+    );
+    assert!(!import(root, "claude", &claude, Some(&proof))
+        .status
+        .success());
+}
+
+#[test]
+fn recognized_antigravity_totals_are_cumulative_and_missing_categories_stay_unknown() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let file = log(
+        root,
+        "agy-cumulative.jsonl",
+        &[
+            json!({"event":"init","conversation_id":"cumulative","init":{"model":"test"}}),
+            json!({"event":"result","result":{"status":"SUCCESS","conversation_id":"cumulative","num_turns":1,
+            "usage":{"input_tokens":100,"output_tokens":10,"total_tokens":110,"thinking_tokens":8}}}),
+            json!({"event":"step_update","step_update":{"state":"DONE","step_type":"agent_response","step_index":4,
+            "usage":{"input_tokens":900,"output_tokens":900}}}),
+            json!({"event":"result","result":{"status":"SUCCESS","conversation_id":"cumulative","num_turns":2,
+            "usage":{"input_tokens":150,"output_tokens":20,"total_tokens":170,"thinking_tokens":12}}}),
+        ],
+    );
+    let row = parsed(import(root, "antigravity", &file, None));
+    assert_eq!(row["completed"], true);
+    assert_eq!(row["usage"]["input_tokens"], 150);
+    assert_eq!(row["usage"]["output_tokens"], 20);
+    assert_eq!(row["usage"]["reasoning_tokens"], 12);
+    assert!(row["usage"]["cache_read_tokens"].is_null());
+    assert!(row["usage"]["cache_write_tokens"].is_null());
+}
+
+#[test]
+fn linked_usage_sidecars_are_rejected_before_sqlite_access() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let file = log(
+        root,
+        "private.json",
+        &[json!({
+            "type":"result","subtype":"success","is_error":false,"session_id":"safe-import",
+            "usage":{"input_tokens":1,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}
+        })],
+    );
+    parsed(import(root, "claude", &file, None));
+    let sentinel = root.join("untouched.txt");
+    fs::write(&sentinel, "must remain unchanged").unwrap();
+    let sidecar = root.join("metrics/agent/agent-usage-v1.sqlite3-journal");
+    fs::hard_link(&sentinel, &sidecar).unwrap();
+    assert!(!import(root, "claude", &file, None).status.success());
+    assert_eq!(
+        fs::read_to_string(&sentinel).unwrap(),
+        "must remain unchanged"
+    );
+}

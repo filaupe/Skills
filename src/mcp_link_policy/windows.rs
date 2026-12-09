@@ -141,6 +141,12 @@ pub(crate) fn restrict_policy_file_open(options: &mut OpenOptions) {
         .share_mode(SHARE_READ);
 }
 
+pub(crate) fn cache_file_open(options: &mut OpenOptions) {
+    options
+        .custom_flags(OPEN_REPARSE_POINT)
+        .share_mode(SHARE_READ | SHARE_WRITE);
+}
+
 pub(crate) fn open_directory(path: &Path) -> Result<(File, PathBuf), String> {
     let handle = OpenOptions::new()
         .read(true)

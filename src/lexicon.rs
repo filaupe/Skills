@@ -4,7 +4,14 @@ use crate::find;
 use std::collections::BTreeSet;
 
 const GROUPS: &[&[&str]] = &[
-    &["authentication", "auth", "autenticacao"],
+    &[
+        "authentication",
+        "authenticate",
+        "auth",
+        "autenticacao",
+        "autenticar",
+        "login",
+    ],
     &["authorization", "autorizacao"],
     &["permission", "permissions", "permissao", "permissoes"],
     &["limit", "limits", "limite", "limites"],
@@ -137,6 +144,7 @@ const NOISE: &[&str] = &[
     "are",
     "does",
     "how",
+    "como",
     "when",
     "where",
     "consta",
@@ -150,6 +158,7 @@ const NOISE: &[&str] = &[
     "conforme",
     "explain",
     "explique",
+    "funciona",
     "compare",
     "comparar",
     "comparacao",
@@ -162,6 +171,79 @@ const NOISE: &[&str] = &[
     "class",
     "classe",
 ];
+// Explicit legacy spellings of technical PT terms, not general accent removal.
+// In particular, year/ano/año and cote/côte/côté remain distinct evidence.
+const ORTHOGRAPHY: &[(&str, &str)] = &[
+    ("autenticacao", "autenticação"),
+    ("autorizacao", "autorização"),
+    ("permissao", "permissão"),
+    ("permissoes", "permissões"),
+    ("expiracao", "expiração"),
+    ("expiracoes", "expirações"),
+    ("sessao", "sessão"),
+    ("sessoes", "sessões"),
+    ("revogacao", "revogação"),
+    ("invalidacao", "invalidação"),
+    ("emergencia", "emergência"),
+    ("expedicao", "expedição"),
+    ("migracao", "migração"),
+    ("migracoes", "migrações"),
+    ("conciliacao", "conciliação"),
+    ("reconciliacao", "reconciliação"),
+    ("assincrono", "assíncrono"),
+    ("assincrona", "assíncrona"),
+    ("assincronos", "assíncronos"),
+    ("assincronas", "assíncronas"),
+    ("sincrono", "síncrono"),
+    ("sincrona", "síncrona"),
+    ("sincronos", "síncronos"),
+    ("sincronas", "síncronas"),
+    ("conexao", "conexão"),
+    ("conexoes", "conexões"),
+    ("validacao", "validação"),
+    ("configuracao", "configuração"),
+    ("configuracoes", "configurações"),
+    ("monitoracao", "monitoração"),
+    ("restauracao", "restauração"),
+    ("implantacao", "implantação"),
+    ("integracao", "integração"),
+    ("integracoes", "integrações"),
+    ("seguranca", "segurança"),
+    ("historico", "histórico"),
+    ("historica", "histórica"),
+    ("historicos", "históricos"),
+    ("historicas", "históricas"),
+    ("usuario", "usuário"),
+    ("usuarios", "usuários"),
+    ("requisicao", "requisição"),
+    ("requisicoes", "requisições"),
+    ("padrao", "padrão"),
+    ("padroes", "padrões"),
+    ("maximo", "máximo"),
+    ("maxima", "máxima"),
+    ("minimo", "mínimo"),
+    ("minima", "mínima"),
+    ("duracao", "duração"),
+    ("dependencia", "dependência"),
+    ("dependencias", "dependências"),
+    ("notificacao", "notificação"),
+    ("notificacoes", "notificações"),
+];
+
+pub(crate) fn orthographic_variants(word: &str) -> Vec<&str> {
+    ORTHOGRAPHY
+        .iter()
+        .find(|(plain, accented)| word == *plain || word == *accented)
+        .map(|(plain, accented)| vec![*plain, *accented])
+        .unwrap_or_else(|| vec![word])
+}
+
+pub(crate) fn orthographic_match(word: &str, tokens: &BTreeSet<&str>) -> bool {
+    orthographic_variants(word)
+        .iter()
+        .any(|variant| tokens.contains(variant))
+}
+
 #[derive(Clone, Debug)]
 pub struct Concept {
     pub originals: Vec<String>,
@@ -178,21 +260,31 @@ impl Concept {
     }
 }
 pub fn concepts(query: &str) -> Vec<Concept> {
-    let normalized = find::normalize(query);
-    let mut words: Vec<_> = normalized
-        .split_whitespace()
-        .filter(|s| !find::STOP.contains(s) && !NOISE.contains(s))
+    let normalized = find::canonical(query);
+    let tokens = find::terms(&normalized, false);
+    let mut words: Vec<_> = tokens
+        .iter()
+        .copied()
+        .filter(|s| {
+            let control = find::normalize(s);
+            !find::STOP.contains(&control.as_str()) && !NOISE.contains(&control.as_str())
+        })
         .collect();
     if words.is_empty() {
-        words = normalized.split_whitespace().collect()
+        words = tokens;
     }
     let mut groups: Vec<Concept> = Vec::new();
     for word in words {
+        let variants = orthographic_variants(word);
         let alternatives = GROUPS
             .iter()
-            .find(|g| g.contains(&word))
-            .map(|g| g.to_vec())
-            .unwrap_or_else(|| vec![word]);
+            .find(|g| variants.iter().any(|variant| g.contains(variant)))
+            .map(|g| {
+                g.iter()
+                    .flat_map(|term| orthographic_variants(term))
+                    .collect()
+            })
+            .unwrap_or(variants);
         if let Some(old) = groups
             .iter_mut()
             .find(|g| g.alternatives.iter().any(|s| s == word))
@@ -200,7 +292,7 @@ pub fn concepts(query: &str) -> Vec<Concept> {
             if !old.originals.iter().any(|s| s == word) {
                 old.originals.push(word.to_owned())
             }
-        } else if groups.len() < 32 {
+        } else {
             groups.push(Concept {
                 originals: vec![word.to_owned()],
                 alternatives: alternatives.into_iter().map(str::to_owned).collect(),

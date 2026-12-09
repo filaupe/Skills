@@ -1,2 +1,4 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# POSIX entry points must remain executable by sh in every checkout.
+*.sh text eol=lf

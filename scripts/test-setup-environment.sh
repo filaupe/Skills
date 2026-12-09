@@ -118,6 +118,43 @@ s=$(status)
 assert_contains "$s" '"cli":"outdated"'
 s=$(sh "$check" --apply install_cli)
 assert_contains "$s" '"status":"ready"'
+# The clients are discovered, never launched by the project preflight.
+printf '#!/bin/sh\nexit 99\n' > "$stub/claude"
+cp "$stub/claude" "$stub/agy"
+chmod +x "$stub/claude" "$stub/agy"
+s=$(sh "$check" --client claude)
+assert_contains "$s" '"mcp":"project_required"'
+assert_contains "$s" '"client_availability":"available"'
+must_fail sh "$check" --client claude --project-root .
+client_project="$base/client project"
+mkdir -p "$client_project/.agents"
+if command -v jq >/dev/null 2>&1; then
+    for client in claude antigravity; do
+        if test "$client" = claude; then config="$client_project/.mcp.json"
+        else config="$client_project/.agents/mcp_config.json"; fi
+        printf '%s\n' '{"mcpServers":{"other":{"command":"preserve-me"}},"custom":{"keep":true}}' > "$config"
+        before=$(cat "$config")
+        s=$(sh "$check" --client "$client" --project-root "$client_project")
+        assert_contains "$s" '"mcp":"missing"'
+        test "$(cat "$config")" = "$before"
+        s=$(sh "$check" --client "$client" --project-root "$client_project" --apply register_mcp)
+        assert_contains "$s" '"mcp":"current"'
+        jq -e --arg root "$client_project" '.custom.keep == true and .mcpServers.other.command == "preserve-me" and .mcpServers.docatlas.args == ["mcp","--root",$root]' "$config" >/dev/null
+        must_fail sh "$check" --client "$client" --project-root "$client_project" --apply register_mcp
+        jq '.mcpServers.docatlas.args = ["mcp","--root","/different"]' "$config" > "$base/custom.json"
+        mv "$base/custom.json" "$config"
+        before=$(cat "$config")
+        s=$(sh "$check" --client "$client" --project-root "$client_project")
+        assert_contains "$s" '"mcp":"custom_or_disabled"'
+        must_fail sh "$check" --client "$client" --project-root "$client_project" --apply register_mcp
+        test "$(cat "$config")" = "$before"
+    done
+else
+    s=$(sh "$check" --client claude --project-root "$client_project")
+    assert_contains "$s" '"mcp":"json_tool_unavailable"'
+    must_fail sh "$check" --client claude --project-root "$client_project" --apply register_mcp
+    echo 'SKIP: project JSON merge checks require jq; missing-jq fallback passed.'
+fi
 printf '#!/bin/sh\nexit 2\n' > "$stub/docatlas"
 chmod +x "$stub/docatlas"
 PATH="$stub:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"

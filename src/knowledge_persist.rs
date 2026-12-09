@@ -1,18 +1,17 @@
 //! Host-opt-in persistent cache. Cache files are derived data, never sources of truth.
 use super::{Entry, MAX_CHUNKS};
 use crate::scope::{self, Project};
-use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    fs::{self, File, OpenOptions},
-    io::{BufReader, Write},
+    fs::{self, File},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
 };
 use tantivy::{schema::Schema, Index};
 
-const CACHE_FORMAT: u32 = 3;
+const CACHE_FORMAT: u32 = 5;
 const MAX_SNAPSHOT_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -41,47 +40,10 @@ fn err(e: impl std::fmt::Display) -> String {
     format!("persistent cache: {e}")
 }
 
-fn plain(path: &Path, directory: bool) -> Result<(), String> {
-    let meta = fs::symlink_metadata(path).map_err(err)?;
-    if scope::unsafe_metadata(&meta)
-        || (directory && !meta.is_dir())
-        || (!directory && !meta.is_file())
-    {
-        return Err("unsafe cache entry".into());
-    }
-    Ok(())
-}
-
-fn private_directory(path: &Path) -> Result<(), String> {
-    if !path.exists() {
-        #[allow(unused_mut)]
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        match builder.create(path) {
-            Ok(()) => (),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
-            Err(e) => return Err(err(e)),
-        }
-    }
-    plain(path, true)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if fs::metadata(path).map_err(err)?.permissions().mode() & 0o077 != 0 {
-            return Err("cache directory must not be accessible to other users".into());
-        }
-    }
-    Ok(())
-}
-
-fn key(project: &Project) -> Result<String, String> {
-    let value = serde_json::to_vec(project).map_err(err)?;
+fn key(project: &Project, max_files: usize) -> Result<String, String> {
+    let value = serde_json::to_vec(&(project, max_files)).map_err(err)?;
     let mut hash = Sha256::new();
-    hash.update(b"docatlas-cache-format-3\0");
+    hash.update(CACHE_FORMAT.to_le_bytes());
     hash.update(value);
     Ok(format!("{:x}", hash.finalize()))
 }
@@ -91,67 +53,27 @@ impl Persistent {
         base: &Path,
         project: &Project,
         schema: Schema,
+        write: bool,
+        max_files: usize,
     ) -> Result<(Self, Index, BTreeMap<PathBuf, Entry>, bool), String> {
-        if !base.is_absolute()
-            || base
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir))
-        {
-            return Err("cache directory must be an absolute host path".into());
-        }
-        // Reject a cache directory inside the workspace before creating anything.
-        // Find the deepest existing ancestor, then resolve its canonical location.
-        let mut ancestor = base;
-        let mut suffix = Vec::new();
-        while !ancestor.exists() {
-            suffix.push(
-                ancestor
-                    .file_name()
-                    .ok_or("invalid cache directory")?
-                    .to_owned(),
-            );
-            ancestor = ancestor.parent().ok_or("invalid cache directory")?;
-        }
-        let mut resolved = ancestor.canonicalize().map_err(err)?;
-        for part in suffix.iter().rev() {
-            resolved.push(part);
-        }
-        if resolved.starts_with(&project.root) || base.starts_with(&project.root) {
-            return Err("cache directory must be outside the project".into());
-        }
-        fs::create_dir_all(&resolved).map_err(err)?;
-        let base = resolved.canonicalize().map_err(err)?;
-        if base.starts_with(&project.root) {
-            return Err("cache must be outside the project".into());
-        }
-        let key = key(project)?;
+        let key = key(project, max_files)?;
         let path = base.join(format!("docatlas-v{CACHE_FORMAT}-{key}"));
-        private_directory(&path)?;
-        let lockpath = path.join("session.lock");
-        if fs::symlink_metadata(&lockpath).is_ok() {
-            plain(&lockpath, false)?;
-        }
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&lockpath)
-            .map_err(err)?;
-        FileExt::try_lock_exclusive(&lock)
-            .map_err(|_| "cache is in use by another session".to_owned())?;
+        crate::index_cache::private_directory(&path, write)?;
+        let lock = crate::index_cache::lock_file(&path.join("index.lock"), write, write)?;
         let index_dir = path.join("index");
-        private_directory(&index_dir)?;
+        crate::index_cache::private_directory(&index_dir, write)?;
         // Tantivy opens files listed in its own metadata. Do not accept cache
         // symlinks/reparse points from disk.
         for item in fs::read_dir(&index_dir).map_err(err)? {
-            plain(&item.map_err(err)?.path(), false)?;
+            crate::index_cache::check_file(&item.map_err(err)?.path())?;
         }
         let existing = index_dir.join("meta.json").exists();
         let index = if existing {
             Index::open_in_dir(&index_dir).map_err(err)?
-        } else {
+        } else if write {
             Index::create_in_dir(&index_dir, schema.clone()).map_err(err)?
+        } else {
+            return Err("persistent cache has no index".into());
         };
         if index.schema() != schema {
             return Err("cache schema mismatch".into());
@@ -161,25 +83,39 @@ impl Persistent {
             key,
             _lock: lock,
         };
-        let mut entries = BTreeMap::new();
-        let mut reset = false;
-        if existing {
-            match state.load(&index, project) {
-                Ok(loaded) => entries = loaded,
-                Err(_) => reset = true,
-            }
+        let entries = if existing {
+            state.load(&index, project)?
+        } else {
+            BTreeMap::new()
+        };
+        // A mismatched or damaged generation is never rewritten while serving
+        // a query. The caller rebuilds in memory and exposes the failure.
+        if !existing {
+            state.save(&index, &entries)?;
         }
-        Ok((state, index, entries, reset))
+        Ok((state, index, entries, false))
     }
 
     fn load(&self, index: &Index, project: &Project) -> Result<BTreeMap<PathBuf, Entry>, String> {
         let path = self.path.join("snapshot.json");
-        plain(&path, false)?;
+        crate::index_cache::check_file(&path)?;
         if fs::metadata(&path).map_err(err)?.len() > MAX_SNAPSHOT_BYTES {
             return Err("snapshot too large".into());
         }
-        let mut snapshot: Snapshot =
-            serde_json::from_reader(BufReader::new(File::open(path).map_err(err)?)).map_err(err)?;
+        let mut bytes = Vec::new();
+        File::open(path)
+            .map_err(err)?
+            .take(MAX_SNAPSHOT_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(err)?;
+        if bytes.len() < 32 || bytes.len() as u64 > MAX_SNAPSHOT_BYTES {
+            return Err("invalid cache snapshot size".into());
+        }
+        let (checksum, payload) = bytes.split_at(32);
+        if checksum != &Sha256::digest(payload)[..] {
+            return Err("invalid cache snapshot checksum".into());
+        }
+        let mut snapshot: Snapshot = serde_json::from_slice(payload).map_err(err)?;
         if snapshot.format != CACHE_FORMAT
             || snapshot.key != self.key
             || snapshot.opstamp != index.load_metas().map_err(err)?.opstamp
@@ -222,15 +158,26 @@ impl Persistent {
             entries,
         };
         let mut tmp = tempfile::NamedTempFile::new_in(&self.path).map_err(err)?;
+        tmp.as_file_mut().write_all(&[0; 32]).map_err(err)?;
         serde_json::to_writer(tmp.as_file_mut(), &snapshot).map_err(err)?;
         tmp.as_file_mut().flush().map_err(err)?;
         if tmp.as_file().metadata().map_err(err)?.len() > MAX_SNAPSHOT_BYTES {
             return Err("snapshot exceeds size budget".into());
         }
-        tmp.as_file().sync_all().map_err(err)?;
-        // The generation/opstamp check rebuilds safely if a process dies between
-        // the index commit and this atomic snapshot replacement.
+        let file = tmp.as_file_mut();
+        file.seek(io::SeekFrom::Start(32)).map_err(err)?;
+        let mut checksum = Sha256::new();
+        io::copy(file, &mut checksum).map_err(err)?;
+        file.rewind().map_err(err)?;
+        file.write_all(&checksum.finalize()).map_err(err)?;
+        file.sync_all().map_err(err)?;
+        // The generation/opstamp check rejects interrupted publication and
+        // serves freshly scanned memory evidence instead of a mixed generation.
         tmp.persist(self.path.join("snapshot.json")).map_err(err)?;
+        #[cfg(unix)]
+        File::open(&self.path)
+            .and_then(|directory| directory.sync_all())
+            .map_err(err)?;
         Ok(())
     }
 }

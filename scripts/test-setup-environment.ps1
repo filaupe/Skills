@@ -118,6 +118,36 @@ exit 2
     Assert-True ($s.cli -eq 'outdated' -and $s.actions -contains 'install_cli') 'outdated CLI not detected'
     $s=& $check -Apply -Actions install_cli | ConvertFrom-Json
     Assert-True ($s.cli -eq 'current' -and $s.mcp -eq 'current') 'approved upgrade failed'
+    # Client discovery is read-only; the fake clients fail if executed.
+    foreach ($name in @('claude.ps1','agy.ps1')) { [IO.File]::WriteAllText((Join-Path $stub $name), "throw 'Preflight must not execute client accounts.'", $utf8) }
+    $withoutRoot = & $check -Client claude | ConvertFrom-Json
+    Assert-True ($withoutRoot.mcp -eq 'project_required' -and $withoutRoot.actions -notcontains 'register_mcp') 'projectless Claude registration was offered'
+    Assert-Throws { & $check -Client claude -ProjectRoot '.' } 'relative project root accepted'
+    $clientProject = Join-Path $base 'client project'
+    [void][IO.Directory]::CreateDirectory($clientProject)
+    foreach ($client in @('claude','antigravity')) {
+        $configPath = Join-Path $clientProject $(if ($client -eq 'claude') { '.mcp.json' } else { '.agents/mcp_config.json' })
+        [void][IO.Directory]::CreateDirectory((Split-Path $configPath -Parent))
+        [IO.File]::WriteAllText($configPath, '{"mcpServers":{"other":{"command":"preserve-me"}},"custom":{"keep":true}}', $utf8)
+        $configurationBefore = [IO.File]::ReadAllText($configPath)
+        $s = & $check -Client $client -ProjectRoot $clientProject | ConvertFrom-Json
+        Assert-True ($s.client -eq $client -and $s.client_availability -eq 'available' -and $s.mcp -eq 'missing') 'client preflight failed'
+        Assert-True ([IO.File]::ReadAllText($configPath) -ceq $configurationBefore) 'read-only client preflight wrote configuration'
+        $s = & $check -Client $client -ProjectRoot $clientProject -Apply -Actions register_mcp | ConvertFrom-Json
+        Assert-True ($s.mcp -eq 'current') "project registration failed for $client"
+        $configuration = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+        Assert-True ($configuration.mcpServers.other.command -ceq 'preserve-me' -and $configuration.custom.keep) 'unrelated project configuration changed'
+        Assert-True (($configuration.mcpServers.docatlas.args -join '|') -ceq ('mcp|--root|'+$clientProject)) 'MCP startup root was not pinned'
+        Assert-Throws { & $check -Client $client -ProjectRoot $clientProject -Apply -Actions register_mcp } 'redundant client registration accepted'
+        $configuration.mcpServers.docatlas.args = @('mcp','--root',(Join-Path $base 'different'))
+        [IO.File]::WriteAllText($configPath, ($configuration | ConvertTo-Json -Depth 20), $utf8)
+        $saved = [IO.File]::ReadAllText($configPath)
+        $s = & $check -Client $client -ProjectRoot $clientProject | ConvertFrom-Json
+        Assert-True ($s.mcp -eq 'custom_or_disabled' -and $s.actions -notcontains 'register_mcp') 'custom client configuration was not protected'
+        Assert-Throws { & $check -Client $client -ProjectRoot $clientProject -Apply -Actions register_mcp } 'custom project MCP replaced'
+        Assert-True ([IO.File]::ReadAllText($configPath) -ceq $saved) 'custom project MCP changed'
+    }
+    Assert-True ([Environment]::GetEnvironmentVariable('Path','User') -ceq $userPath) 'client preflight modified User PATH'
     [IO.File]::WriteAllText((Join-Path $stub 'docatlas.cmd'),"@echo off"+[char]10+"exit /b 2",$utf8)
     $s=Read-Status
     Assert-True ($s.path -eq 'shadowed' -and $s.actions -notcontains 'add_path') 'shadowed PATH not detected'

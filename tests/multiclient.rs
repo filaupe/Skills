@@ -67,3 +67,49 @@ fn claude_discovers_its_hub_despite_conflicting_agents_guide() {
     assert_eq!(result["hub_status"], "valid");
     assert_eq!(result["status"], "up_to_date");
 }
+
+#[test]
+fn bundled_current_guide_is_recognized_for_every_client() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("docs")).unwrap();
+    fs::write(root.path().join("docs/README.md"), "---\ndocumentation_schema: 2\n---\n# Index\n\n<!-- doc-atlas:index -->\n| Topic | When to consult | Document / section |\n| --- | --- | --- |\n<!-- /doc-atlas:index -->\n").unwrap();
+    fs::write(root.path().join("README.md"), "[docs](docs/README.md)").unwrap();
+    let source = include_str!("../plugins/doc-atlas/references/adoption.md");
+    let body = source
+        .split_once("<!-- doc-atlas:agents -->")
+        .unwrap()
+        .1
+        .split_once("<!-- /doc-atlas:agents -->")
+        .unwrap()
+        .0;
+    let guide = format!("<!-- doc-atlas:agents -->{body}<!-- /doc-atlas:agents -->\n");
+    for client in ["codex", "claude", "antigravity"] {
+        let (name, guide) = if client == "claude" {
+            (
+                "CLAUDE.md",
+                guide.replace("doc-atlas:agents", "doc-atlas:claude"),
+            )
+        } else {
+            ("AGENTS.md", guide.clone())
+        };
+        fs::write(root.path().join(name), guide).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_docatlas"))
+            .env("DOCATLAS_METRICS", "0")
+            .args(["setup-status", "--root"])
+            .arg(root.path())
+            .args(["--client", client])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            result["client_guide_status"], "current",
+            "{client}: {result}"
+        );
+        assert_eq!(result["status"], "up_to_date", "{client}: {result}");
+    }
+}

@@ -1,9 +1,9 @@
-# Integrações locais
+# Local integrations
 
-As três integrações usam o mesmo executável, MCP e skills de `plugins/doc-atlas`. O servidor mantém a raiz selecionada na inicialização; não aceite uma raiz enviada por ferramenta. Para cada projeto autorizado, substitua os dois caminhos absolutos no exemplo do cliente e mescle a entrada `docatlas` sem sobrescrever outros servidores. No Claude Code, use `.mcp.json` na raiz; no Antigravity, `.agents/mcp_config.json`.
+All three integrations use the same executable, MCP server, and skills from `plugins/doc-atlas`. The server retains the project root selected at startup; tool arguments cannot replace it. For each authorized project, replace both absolute paths in the client example and merge the `docatlas` entry without overwriting other servers. Claude Code uses root `.mcp.json`; Antigravity uses `.agents/mcp_config.json`.
 
-O pacote contém manifestos nativos em `.claude-plugin` e `.antigravity-plugin`, ambos apontando para as skills compartilhadas na raiz do pacote. Preserve também `references` e `scripts`. Confira a versão e o SHA-256 do executável antes de configurá-lo; não instale nem altere a configuração pessoal automaticamente.
+The package includes native manifests in `.claude-plugin` and `.antigravity-plugin`, both pointing to the shared skills at the package root. Keep `references` and `scripts` alongside them. Verify the executable's version and SHA-256 before configuring it; do not install or modify personal configuration automatically.
 
-No Claude Code, a integração do projeto usa `CLAUDE.md`: copie o protocolo gerenciado documentado em `plugins/doc-atlas/references/adocao.md`, trocando apenas os marcadores para `doc-atlas:claude` e `/doc-atlas:claude`. No Antigravity, use o guia existente em `AGENTS.md`. Execute `docatlas setup-status --root CAMINHO --client claude` ou `--client antigravity` para inspecionar o projeto. `client_availability: unknown` não comprova instalação ou conexão do cliente.
+For Claude Code, project integration uses `CLAUDE.md`: copy the managed protocol from [adoption](../plugins/doc-atlas/references/adoption.md), changing only the markers to `doc-atlas:claude` and `/doc-atlas:claude`. Antigravity uses the existing `AGENTS.md` guide. Run `docatlas setup-status --root PATH --client claude` or `--client antigravity` to inspect the project. `client_availability: unknown` does not establish installation or connection.
 
-O cache persistente de índices continua opcional e pode cair para memória sob concorrência. Consulte o README principal para limites de publicação e testes de marketplace.
+Persistent indexes require explicit consent per canonical project and cache directory. Directory options select a location but do not authorize persistence. Unsafe, unavailable, revoked, or corrupt caches fall back to memory with an explanation. Diagnostic caching has its own opt-in. See the main README for publication and marketplace testing limits.

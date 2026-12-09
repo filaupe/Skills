@@ -744,7 +744,9 @@ impl Validator {
         for path in paths {
             if let Some(doc) = self.load(&path) {
                 // Root discovery files have their own links to the hub and need no route back.
-                let entrypoint = path == Path::new("AGENTS.md") || path == Path::new("README.md");
+                let entrypoint = ["AGENTS.md", "CLAUDE.md", "README.md"]
+                    .iter()
+                    .any(|name| path == Path::new(name));
                 if !entrypoint && !self.indexes.contains(&path) && !self.routes.contains_key(&path)
                 {
                     self.issue(
@@ -850,8 +852,8 @@ impl Validator {
                 );
             }
         }
-        // Check discovery without requiring either root README or AGENTS to exist.
-        for name in ["AGENTS.md", "README.md"] {
+        // Check discovery without requiring a root README or client guide to exist.
+        for name in ["AGENTS.md", "CLAUDE.md", "README.md"] {
             let path = Path::new(name);
             if path == hub || self.probe(Probe::Exists(path.to_owned())) != Ok(true) {
                 continue;

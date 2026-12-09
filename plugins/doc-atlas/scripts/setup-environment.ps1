@@ -2,7 +2,9 @@
 [CmdletBinding()]
 param(
     [switch]$Apply,
-    [ValidateSet('install_cli','add_path','register_mcp')][string[]]$Actions = @()
+    [ValidateSet('install_cli','add_path','register_mcp')][string[]]$Actions = @(),
+    [ValidateSet('codex','claude','antigravity')][string]$Client = 'codex',
+    [string]$ProjectRoot
 )
 $ErrorActionPreference = 'Stop'
 if ($Apply -ne ($Actions.Count -gt 0)) { throw 'Use -Apply with explicitly approved -Actions, or omit both for read-only status.' }
@@ -15,6 +17,9 @@ $dest = Join-Path $dir 'docatlas.exe'
 $marker = Join-Path $dir '.docatlas-managed.json'
 $expectedVersion = $null
 $expectedHash = $null
+$explicitClient = $PSBoundParameters.ContainsKey('Client') -or $PSBoundParameters.ContainsKey('ProjectRoot')
+$projectRootPath = $null
+$projectConfig = $null
 function Same-Path([string]$a, [string]$b) {
     if (!$a -or !$b) { return $false }
     try { return [IO.Path]::GetFullPath($a).TrimEnd('\','/') -ieq [IO.Path]::GetFullPath($b).TrimEnd('\','/') }
@@ -34,6 +39,78 @@ function Plain-Path([string]$path) {
         $path = $parent
     }
     return $true
+}
+if ($ProjectRoot) {
+    if (![IO.Path]::IsPathRooted($ProjectRoot) -or $ProjectRoot -match '^[A-Za-z]:[^\\/]' -or !(Plain-Path $ProjectRoot) -or !(Test-Path -LiteralPath $ProjectRoot -PathType Container)) {
+        throw 'ProjectRoot must be an existing absolute directory without symbolic links or reparse points.'
+    }
+    $projectRootPath = (Resolve-Path -LiteralPath $ProjectRoot).Path
+    if ($Client -ne 'codex') {
+        $projectConfig = Join-Path $projectRootPath $(if ($Client -eq 'claude') { '.mcp.json' } else { '.agents/mcp_config.json' })
+    }
+}
+function Get-ClientCommand {
+    $name = if ($Client -eq 'antigravity') { 'agy' } else { $Client }
+    $cmd = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd -and $cmd.CommandType -in @('Application','ExternalScript')) { return $cmd.Source }
+    return $null
+}
+function Read-ProjectConfiguration {
+    if (!$projectConfig -or !(Plain-Path $projectConfig)) { throw 'Unsafe project MCP configuration path.' }
+    if (!(Test-Path -LiteralPath $projectConfig)) { return [pscustomobject]@{mcpServers=[pscustomobject]@{}} }
+    $item = Get-Item -LiteralPath $projectConfig -Force
+    if ($item.PSIsContainer -or $item.Length -gt 1MB) { throw 'Invalid project MCP configuration.' }
+    $configuration = Get-Content -LiteralPath $projectConfig -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($configuration -isnot [pscustomobject]) { throw 'Project MCP configuration must be a JSON object.' }
+    if (!$configuration.PSObject.Properties['mcpServers']) {
+        $configuration | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{})
+    }
+    if ($configuration.mcpServers -isnot [pscustomobject]) { throw 'mcpServers must be a JSON object.' }
+    return $configuration
+}
+function Get-ProjectMcpState {
+    if (!$projectRootPath) { return 'project_required' }
+    try {
+        $configuration = Read-ProjectConfiguration
+        $server = $configuration.mcpServers.PSObject.Properties['docatlas']
+        if (!$server) { return 'missing' }
+        $m = $server.Value
+        $arguments = @($m.args)
+        $custom = @($m.PSObject.Properties.Name | Where-Object { $_ -notin @('command','args','type') }).Count -gt 0
+        if (!$custom -and (!$m.type -or $m.type -ceq 'stdio') -and (Same-Path $m.command $dest) -and $arguments.Count -eq 3 -and $arguments[0] -ceq 'mcp' -and $arguments[1] -ceq '--root' -and (Same-Path $arguments[2] $projectRootPath)) { return 'current' }
+        return 'custom_or_disabled'
+    } catch { return 'unknown' }
+}
+function Register-ProjectMcp {
+    if (!$projectRootPath -or !(Plain-Path $projectRootPath)) { throw 'Unsafe project root.' }
+    $guardPath = Join-Path $projectRootPath '.docatlas-mcp-setup.lock'
+    $guard = [IO.File]::Open($guardPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    $temporary = $null
+    try {
+        if ((Get-ProjectMcpState) -ne 'missing') { throw 'Project MCP configuration changed; preserve it.' }
+        $original = if (Test-Path -LiteralPath $projectConfig) { (Get-FileHash -LiteralPath $projectConfig).Hash } else { $null }
+        $configuration = Read-ProjectConfiguration
+        $afterRead = if (Test-Path -LiteralPath $projectConfig) { (Get-FileHash -LiteralPath $projectConfig).Hash } else { $null }
+        if ($original -cne $afterRead) { throw 'Project MCP configuration changed during reading.' }
+        $configuration.mcpServers | Add-Member -NotePropertyName docatlas -NotePropertyValue ([pscustomobject]@{command=$dest;args=@('mcp','--root',$projectRootPath)})
+        $parent = Split-Path $projectConfig -Parent
+        if (!(Plain-Path $parent)) { throw 'Unsafe project MCP directory.' }
+        [void][IO.Directory]::CreateDirectory($parent)
+        if (!(Plain-Path $parent)) { throw 'Project MCP directory changed.' }
+        $temporary = Join-Path $parent ('.docatlas-mcp-'+[guid]::NewGuid().ToString('N')+'.tmp')
+        [IO.File]::WriteAllText($temporary, ($configuration | ConvertTo-Json -Depth 100)+[Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+        if (!(Plain-Path $projectConfig)) { throw 'Project MCP configuration changed.' }
+        if ($original) {
+            if (!(Test-Path -LiteralPath $projectConfig -PathType Leaf) -or (Get-FileHash -LiteralPath $projectConfig).Hash -cne $original) { throw 'Project MCP configuration changed.' }
+            [IO.File]::Replace($temporary, $projectConfig, [NullString]::Value)
+        } else {
+            [IO.File]::Move($temporary, $projectConfig)
+        }
+    } finally {
+        if ($temporary -and (Test-Path -LiteralPath $temporary)) { Remove-Item -LiteralPath $temporary -Force }
+        $guard.Dispose()
+        Remove-Item -LiteralPath $guardPath -Force
+    }
 }
 function Get-PackageState {
     try {
@@ -81,6 +158,7 @@ function Get-Codex {
     return $null
 }
 function Get-McpState {
+    if ($Client -ne 'codex') { return Get-ProjectMcpState }
     $codex = Get-Codex
     if (!$codex) { return 'codex_unavailable' }
     try {
@@ -95,7 +173,9 @@ function Get-McpState {
         $m = $text | ConvertFrom-Json -ErrorAction Stop
         if ($m.name -cne 'docatlas' -or $m.enabled -ne $true -or $m.transport.type -cne 'stdio') { return 'custom_or_disabled' }
         $args = @($m.transport.args)
-        if ((Same-Path $m.transport.command $dest) -and $args.Count -ge 1 -and $args[0] -ceq 'mcp') { return 'current' }
+        if ((Same-Path $m.transport.command $dest) -and $args.Count -ge 1 -and $args[0] -ceq 'mcp') {
+            if (!$projectRootPath -or ($args.Count -eq 3 -and $args[1] -ceq '--root' -and (Same-Path $args[2] $projectRootPath))) { return 'current' }
+        }
         # Migrate only the exact old default registration, never a customized one.
         $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
         $cache = [IO.Path]::GetFullPath((Join-Path $codexHome 'plugins/cache/filaupe-skills/doc-atlas')).TrimEnd('\','/')
@@ -128,7 +208,13 @@ function Get-Status {
               elseif ($plan.Count) { 'needs_approval' }
               elseif ($path -eq 'restart_required') { 'restart_required' }
               else { 'ready' }
-    return [pscustomobject][ordered]@{status=$status;package=$package;version=$expectedVersion;cli=$cli;path=$path;mcp=$mcp;actions=@($plan)}
+    $result = [ordered]@{status=$status;package=$package;version=$expectedVersion;cli=$cli;path=$path;mcp=$mcp;actions=@($plan)}
+    if ($explicitClient) {
+        $result.client = $Client
+        $result.client_availability = if (Get-ClientCommand) { 'available' } else { 'unavailable' }
+        if ($mcp -eq 'project_required' -or $result.client_availability -eq 'unavailable') { $result.status = 'attention' }
+    }
+    return [pscustomobject]$result
 }
 function Add-Path {
     $old = [Environment]::GetEnvironmentVariable('Path','User')
@@ -158,8 +244,14 @@ if ($Actions -contains 'add_path') {
 }
 if ($Actions -contains 'register_mcp') {
     if ((Get-McpState) -notin @('missing','legacy_default')) { throw 'MCP registration changed since approval; preserve it.' }
-    $codex = Get-Codex
-    & $codex mcp add docatlas -- $dest mcp | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'MCP registration failed; CLI remains installed.' }
+    if ($Client -eq 'codex') {
+        $codex = Get-Codex
+        $arguments = @('mcp','add','docatlas','--',$dest,'mcp')
+        if ($projectRootPath) { $arguments += @('--root',$projectRootPath) }
+        & $codex @arguments | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'MCP registration failed; CLI remains installed.' }
+    } else {
+        Register-ProjectMcp
+    }
 }
 Get-Status | ConvertTo-Json -Compress

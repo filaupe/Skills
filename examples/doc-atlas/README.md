@@ -1,13 +1,15 @@
-# Exemplos de navegação
+# Navigation examples
 
-- [Projeto pequeno](small-project/docs/README.md): índice plano com quatro documentos.
-- [Projeto maior](large-project/docs/README.md): índice por área com 45 documentos sintéticos; só o índice da área relevante deve ser consultado.
+- [Small project](small-project/docs/README.md): a flat index with four documents.
+- [Larger project](large-project/docs/README.md): an area-based index with 45 synthetic documents; only the relevant area's index needs to be read.
+- [Metadata project](metadata-project/docs/README.md): declared aliases, document dependencies, and code references.
 
-Os dados são fictícios, gerados pelo benchmark de recuperação. Os exemplos ficam fora do pacote instalado para não ampliar o contexto da skill. Nenhuma documentação de empresa real foi usada.
+The data are fictional fixtures generated for retrieval benchmarks. Examples remain outside the installed package to avoid expanding skill context. No real company documentation was used. Existing multilingual catalog headings and aliases intentionally remain as compatibility and historical reproduction fixtures.
 
-Para validar na raiz do marketplace:
+Validate from the source repository root:
 
 ```powershell
-cargo run --locked -- validate --root examples/doc-atlas/small-project
-cargo run --locked -- validate --root examples/doc-atlas/large-project
+cargo run --locked -- validate --force --root examples/doc-atlas/small-project
+cargo run --locked -- validate --force --root examples/doc-atlas/large-project
+cargo run --locked -- validate --force --root examples/doc-atlas/metadata-project
 ```

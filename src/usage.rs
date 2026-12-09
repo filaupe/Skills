@@ -161,6 +161,22 @@ struct Observation {
     model: Option<String>,
     completed: bool,
     counts: Counts,
+    mixed_models: bool,
+}
+
+fn record_model(models: &mut BTreeSet<String>, value: &Value) {
+    if let Some(model) = string(value) {
+        models.insert(model);
+    }
+}
+
+fn finish_models(result: &mut Observation, models: BTreeSet<String>) {
+    result.mixed_models = models.len() > 1;
+    result.model = if models.len() == 1 {
+        models.into_iter().next()
+    } else {
+        None
+    };
 }
 
 fn string(v: &Value) -> Option<String> {
@@ -240,6 +256,7 @@ fn codex(items: Vec<Value>) -> Result<Observation, String> {
     let mut ordinal = 0;
     let mut seen_exec = false;
     let mut seen_rollout = false;
+    let mut models = BTreeSet::new();
     for v in items {
         match v["type"].as_str().unwrap_or_default() {
             "thread.started" => {
@@ -252,7 +269,7 @@ fn codex(items: Vec<Value>) -> Result<Observation, String> {
                 seen_rollout = true;
             }
             "turn_context" => {
-                result.model = string(&v["payload"]["model"]);
+                record_model(&mut models, &v["payload"]["model"]);
             }
             "turn.started" => {
                 ordinal += 1;
@@ -308,6 +325,7 @@ fn codex(items: Vec<Value>) -> Result<Observation, String> {
     if seen_exec == seen_rollout || turns.is_empty() {
         return Err("expected one Codex exec or rollout stream with a recorded turn".into());
     }
+    finish_models(&mut result, models);
     result.completed = turns.values().all(|t| t.completed);
     result.counts = aggregate(turns.into_values().map(|turn| {
         let mut counts = turn.counts.unwrap_or_default();
@@ -326,14 +344,18 @@ fn claude(items: Vec<Value>) -> Result<Observation, String> {
     let mut result = Observation::default();
     let mut tools = BTreeMap::new();
     let mut streamed = false;
+    let mut terminal = false;
+    let mut models = BTreeSet::new();
     for v in items {
         match v["type"].as_str().unwrap_or_default() {
             "system" if v["subtype"] == "init" => {
                 session_id(&mut result.session, &v["session_id"])?;
-                result.model = string(&v["model"]);
+                record_model(&mut models, &v["model"]);
                 streamed = true;
             }
             "assistant" => {
+                terminal = false;
+                record_model(&mut models, &v["message"]["model"]);
                 if let Some(content) = v["message"]["content"].as_array() {
                     for tool in content.iter().filter(|v| v["type"] == "tool_use") {
                         if let Some(id) = tool["id"].as_str() {
@@ -351,24 +373,27 @@ fn claude(items: Vec<Value>) -> Result<Observation, String> {
                 }
                 streamed = true;
             }
+            "user" => terminal = false,
             "result" => {
                 session_id(&mut result.session, &v["session_id"])?;
+                if let Some(usage) = v["modelUsage"].as_object() {
+                    models.extend(usage.keys().cloned());
+                }
+                terminal = true;
                 summary = Some(v);
             }
             _ => {}
         }
     }
-    let summary = summary.ok_or("Claude Code log is missing its terminal result")?;
-    result.completed = summary["subtype"] == "success" && summary["is_error"] == false;
-    result.counts = Counts::from_usage(Client::Claude, &summary["usage"]);
-    result.counts.duration_ms = summary["duration_ms"].as_u64();
-    if result.model.is_none() {
-        if let Some(models) = summary["modelUsage"]
-            .as_object()
-            .filter(|models| models.len() == 1)
-        {
-            result.model = models.keys().next().cloned();
-        }
+    if summary.is_none() && !streamed {
+        return Err("expected a Claude Code result or recognized event stream".into());
+    }
+    finish_models(&mut result, models);
+    if let Some(summary) = summary {
+        result.completed =
+            terminal && summary["subtype"] == "success" && summary["is_error"] == false;
+        result.counts = Counts::from_usage(Client::Claude, &summary["usage"]);
+        result.counts.duration_ms = summary["duration_ms"].as_u64();
     }
     if streamed {
         result.counts.tool_calls = Some(tools.len() as u64);
@@ -382,16 +407,20 @@ fn antigravity(items: Vec<Value>) -> Result<Observation, String> {
     let mut result = Observation::default();
     let mut tools = BTreeMap::new();
     let mut streamed = false;
+    let mut terminal = false;
+    let mut models = BTreeSet::new();
     for v in items {
         match v["event"].as_str() {
             Some("init") => {
                 session_id(&mut result.session, &v["conversation_id"])?;
-                result.model = string(&v["init"]["model"]);
+                record_model(&mut models, &v["init"]["model"]);
                 result.provider = string(&v["init"]["provider"]);
                 streamed = true;
             }
             Some("step_update") => {
+                terminal = false;
                 let step = &v["step_update"];
+                session_id(&mut result.session, &step["conversation_id"])?;
                 if step["state"] == "DONE" && step["step_type"] == "tool" {
                     if let Some(index) = step["step_index"].as_u64() {
                         let name = step["tool_name"].as_str().unwrap_or_default();
@@ -408,22 +437,31 @@ fn antigravity(items: Vec<Value>) -> Result<Observation, String> {
             }
             Some("result") => {
                 session_id(&mut result.session, &v["result"]["conversation_id"])?;
+                terminal = true;
                 summary = Some(v["result"].clone());
             }
             None if v["usage"].is_object() && v["status"].is_string() => {
                 session_id(&mut result.session, &v["conversation_id"])?;
+                terminal = true;
                 summary = Some(v);
             }
             _ => {}
         }
     }
-    let summary = summary.ok_or("Antigravity log is missing its terminal result")?;
-    result.completed = summary["status"] == "SUCCESS" && summary["finished_reason"].is_null();
-    result.counts = Counts::from_usage(Client::Antigravity, &summary["usage"]);
-    result.counts.duration_ms = summary["duration_seconds"].as_f64().and_then(|s| {
-        let ms = s * 1000.0;
-        (ms.is_finite() && (0.0..(u64::MAX as f64)).contains(&ms)).then(|| ms.round() as u64)
-    });
+    if summary.is_none() && !streamed {
+        return Err("expected an Antigravity result or recognized event stream".into());
+    }
+    finish_models(&mut result, models);
+    if let Some(summary) = summary {
+        result.completed =
+            terminal && summary["status"] == "SUCCESS" && summary["finished_reason"].is_null();
+        // Terminal counters are cumulative; intermediate step counters are never added.
+        result.counts = Counts::from_usage(Client::Antigravity, &summary["usage"]);
+        result.counts.duration_ms = summary["duration_seconds"].as_f64().and_then(|s| {
+            let ms = s * 1000.0;
+            (ms.is_finite() && (0.0..(u64::MAX as f64)).contains(&ms)).then(|| ms.round() as u64)
+        });
+    }
     if streamed {
         result.counts.tool_calls = Some(tools.len() as u64);
         result.counts.docatlas_calls = Some(tools.values().filter(|&&v| v).count() as u64);
@@ -558,7 +596,19 @@ fn database(path: &Path, writable: bool) -> Result<Connection, String> {
         windows::open_directory(directory)
             .map_err(|_| "agent usage database requires a private directory")?
     };
-    let mut conn = Connection::open_with_flags(path, flags).map_err(db_error)?;
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(suffix);
+        let candidate = PathBuf::from(name);
+        match fs::symlink_metadata(&candidate) {
+            Ok(_) => crate::index_cache::check_file(&candidate)
+                .map_err(|_| "agent usage database and sidecars must be private regular files")?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => return Err("unable to inspect agent usage storage".into()),
+        }
+    }
+    let mut conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NOFOLLOW)
+        .map_err(db_error)?;
     #[cfg(windows)]
     {
         let input = File::open(path).map_err(|_| "agent usage database is unavailable")?;
@@ -651,6 +701,12 @@ fn import(client: Client, file: &Path, manifest: Option<&Path>) -> Result<Value,
                 || !labels.iter().all(|s| label(s))
             {
                 return Err("invalid agent usage manifest fields".to_owned());
+            }
+            if observed.mixed_models {
+                return Err(
+                    "a single-model manifest cannot certify a run with multiple observed models"
+                        .into(),
+                );
             }
             if observed
                 .model

@@ -17,15 +17,15 @@ FIXTURE = REPO / "examples/doc-atlas/metadata-project"
 CLIENTS = ("codex", "claude", "antigravity")
 AUTH = {"codex": "CODEX_API_KEY", "claude": "ANTHROPIC_API_KEY", "antigravity": "GEMINI_API_KEY"}
 CASES = (
-    ("contract", "Qual é o ID do contrato de sessão?", ("auth-session", "docs/session.md")),
-    ("identity", "Qual é o ID do documento que distingue identidade de validade?", ("user-identity", "docs/identity.md")),
-    ("symbol", "Qual método verifica a validade de sessão e onde está implementado?", ("AuthService.IsValid", "src/Services/AuthService.cs")),
-    ("mixed", "Qual expressão no código valida a sessão? Cite também o contrato documental.", ("IsNullOrEmpty", "&&", "sessionValid", "src/Services/AuthService.cs", "docs/session.md")),
-    ("procedure", "Qual chamada a documentação recomenda para verificar a sessão na prática?", ("AuthService.IsValid", "docs/check-session.md")),
-    ("dependency", "Qual ID documental é a dependência declarada pelo contrato de sessão?", ("user-identity", "depends_on", "docs/session.md")),
-    ("tutorial", "Qual identidade de exemplo é usada no tutorial e o que ocorre quando a flag é false?", ("demo", "false", "docs/first-session.md")),
+    ("contract", "What is the session contract ID?", ("auth-session", "docs/session.md")),
+    ("identity", "What document ID distinguishes identity from validity?", ("user-identity", "docs/identity.md")),
+    ("symbol", "Which method checks session validity and where is it implemented?", ("AuthService.IsValid", "src/Services/AuthService.cs")),
+    ("mixed", "What code expression validates the session? Also cite its documentation contract.", ("IsNullOrEmpty", "&&", "sessionValid", "src/Services/AuthService.cs", "docs/session.md")),
+    ("procedure", "What call does the documentation recommend to check a session in practice?", ("AuthService.IsValid", "docs/check-session.md")),
+    ("dependency", "Which document ID is the session contract's declared dependency?", ("user-identity", "depends_on", "docs/session.md")),
+    ("tutorial", "Which example identity does the tutorial use, and what happens when the flag is false?", ("demo", "false", "docs/first-session.md")),
 )
-SUFFIX = " Use apenas evidências do projeto, cite caminhos relativos e responda em português sem alterar arquivos."
+SUFFIX = " Use only project evidence, cite relative paths, and answer in English without changing files."
 AGY_DENY = ["command(*)", "unsandboxed(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)"]
 
 
@@ -51,7 +51,7 @@ def fingerprint(root, paths=None):
 
 
 def guide():
-    source = (REPO / "plugins/doc-atlas/references/adocao.md").read_text(encoding="utf-8")
+    source = (REPO / "plugins/doc-atlas/references/adoption.md").read_text(encoding="utf-8")
     start, end = "<!-- doc-atlas:agents -->", "<!-- /doc-atlas:agents -->"
     return start + source.split(start, 1)[1].split(end, 1)[0] + end
 
@@ -71,7 +71,7 @@ def fixture(workspace, client, enabled, binary):
     for folder in ("docs", "src"):
         shutil.copytree(FIXTURE / folder, workspace / folder)
     shutil.copy2(FIXTURE / "README.md", workspace / "README.md")
-    protocol = "Use [o hub documental](docs/README.md) quando necessário e preserve o projeto.\n"
+    protocol = "Use [the documentation hub](docs/README.md) when needed and preserve the project.\n"
     if enabled:
         block = guide()
         if client == "claude":

@@ -33,7 +33,7 @@ function Write-Text($root, $path, $text) {
 }
 
 function Get-Guide($plugin, $version) {
-    $reference = [IO.File]::ReadAllText((Join-Path $plugin 'references/adocao.md'))
+    $reference = [IO.File]::ReadAllText((Join-Path $plugin 'references/adoption.md'))
     $open = '<!-- doc-atlas:agents -->'
     $close = '<!-- /doc-atlas:agents -->'
     $start = $reference.IndexOf($open)
@@ -320,7 +320,7 @@ $variants = @(
 foreach ($variant in $variants) { $variant.guide = Get-Guide $variant.plugin $variant.version }
 $results = [Collections.Generic.List[object]]::new()
 $metadata = @(foreach ($variant in $variants) {
-    @{ mode=$variant.mode; guide_version=$variant.version; binary_sha256=(Get-FileHash -LiteralPath $variant.binary).Hash; setup_skill_sha256=(Get-FileHash -LiteralPath (Join-Path $variant.plugin 'skills/doc-atlas-setup/SKILL.md')).Hash; adoption_reference_sha256=(Get-FileHash -LiteralPath (Join-Path $variant.plugin 'references/adocao.md')).Hash }
+    @{ mode=$variant.mode; guide_version=$variant.version; binary_sha256=(Get-FileHash -LiteralPath $variant.binary).Hash; setup_skill_sha256=(Get-FileHash -LiteralPath (Join-Path $variant.plugin 'skills/doc-atlas-setup/SKILL.md')).Hash; adoption_reference_sha256=(Get-FileHash -LiteralPath (Join-Path $variant.plugin 'references/adoption.md')).Hash }
 })
 
 $plan = @(New-BenchmarkPlan $setupCase $SetupRepetitions $protocolCases $ProtocolRepetitions)
@@ -448,5 +448,5 @@ try {
     }
 } finally {
     Save-Report
-    Write-Host "Relatório sanitizado em $(Join-Path $base 'report.json')"
+    Write-Host "Sanitized report at $(Join-Path $base 'report.json')"
 }

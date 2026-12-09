@@ -32,13 +32,15 @@ pub(crate) fn client_status(root: &Path, mut result: Value, client: &str) -> Res
     result["client_guide_status"] = json!(guide_status);
     result["client_availability"] = json!("unknown");
     if client == "claude" {
-        let blocked = matches!(
-            guide_status.as_str(),
-            "unreadable" | "conflicting_markers" | "future_version"
-        ) || matches!(
-            result["schema"].as_str(),
-            Some("unchecked" | "invalid" | "future")
-        );
+        let blocked = result["status"] == "blocked"
+            || matches!(
+                guide_status.as_str(),
+                "unreadable" | "conflicting_markers" | "future_version"
+            )
+            || matches!(
+                result["schema"].as_str(),
+                Some("unchecked" | "invalid" | "future")
+            );
         let status = if blocked {
             "blocked"
         } else if docs_ok && guide_status == "current" {
@@ -215,6 +217,7 @@ fn current_guide(
                     "use primeiro project context",
                     "use project context primeiro",
                     "call project context first",
+                    "call project context on the docatlas mcp server first",
                     "use project context first",
                     "first call project context",
                     "first use project context",
@@ -228,6 +231,7 @@ fn current_guide(
                     "codigo docs",
                     "codigo e documentacao",
                     "code and docs",
+                    "code docs",
                     "code and documentation",
                 ]
                 .iter()
@@ -250,6 +254,7 @@ fn current_guide(
                         "desconhecida",
                         "desconhecidas",
                         "unknown",
+                        "unfamiliar",
                     ])
                     && any(&["impacto", "impact"])
                     && any(&["auditoria", "audit", "audits"])
@@ -541,4 +546,25 @@ fn check(
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_specific_projection_preserves_blocked_inspection() {
+        let result = client_status(
+            Path::new("."),
+            json!({
+                "status": "blocked", "schema": "valid", "hub_status": "valid",
+                "readme": "unreadable", "agents": "current"
+            }),
+            "claude",
+        )
+        .unwrap();
+        assert_eq!(result["status"], "blocked");
+        assert_eq!(result["documentation_status"], "needs_attention");
+        assert_eq!(result["changes_required"], true);
+    }
 }

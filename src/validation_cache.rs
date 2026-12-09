@@ -13,6 +13,8 @@ use std::{
 };
 
 const FORMAT: &str = "docatlas-validation-v1";
+// Bump when parser or validation semantics change without a storage format change.
+const VALIDATOR_REVISION: u32 = 2;
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Default)]
@@ -40,8 +42,14 @@ pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
 }
 
 pub(crate) fn key(project: &scope::Project, context: &impl Serialize) -> Option<String> {
-    let data =
-        serde_json::to_vec(&(FORMAT, env!("CARGO_PKG_VERSION"), &project.root, context)).ok()?;
+    let data = serde_json::to_vec(&(
+        FORMAT,
+        VALIDATOR_REVISION,
+        env!("CARGO_PKG_VERSION"),
+        &project.root,
+        context,
+    ))
+    .ok()?;
     Some(format!("{:x}", Sha256::digest(data)))
 }
 

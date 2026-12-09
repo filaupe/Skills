@@ -1,58 +1,58 @@
 # Skills
 
-Marketplace de plugins e skills para agentes de IA no Codex.
+Plugin and skill marketplace for AI agents in Codex.
 
-| Plugin | Versão | Descrição |
+| Plugin | Version | Description |
 | --- | --- | --- |
-| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.8.0-beta.4 (pré-release) | Adoção documental, migração e inteligência local de projetos. |
+| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.8.0-beta.4 (pre-release) | Documentation adoption, migration, and local project intelligence. |
 
-## Novidades da 0.8.0-beta.4
+## What's new in 0.8.0-beta.4
 
-- Metricas detalhadas de cobertura, compactacao de evidencias e motivos de limitacao, separadas de economia real de tokens.
-- Recuperacao de linhas extensas, deduplicacao no lote e orcamento adaptativo de contexto.
-- Exportacao de relatorios e catalogos para arquivos privados, com stdout resumido.
-- Cache persistente opt-in para CLI/MCP via `DOCATLAS_CACHE_DIR`, mantendo o padrao em memoria.
+- Detailed coverage, evidence compression, and limitation metrics, separate from actual token savings.
+- Long-line retrieval, batch deduplication, and adaptive context budgets.
+- Export reports and catalogs to private files, with summarized stdout.
+- Persistent CLI/MCP indexes require explicit consent per project through `docatlas cache enable`. `DOCATLAS_CACHE_DIR` and `--cache-dir` select the directory; they do not grant authorization.
 
-## Novidades da 0.8.0-beta.3
+## What's new in 0.8.0-beta.3
 
-- Gerenciamento privado por projeto via `docatlas link-policy status|grant|revoke`, com autorização explícita para alterações.
-- Paridade opt-in com o MCP via `--use-link-policy`; diagnóstico `restricted_link` sem tornar os destinos pesquisáveis.
-- Setup assistido e seguro para links restritos. Consulte [política de links](plugins/doc-atlas/references/mcp.md#links-restritos-e-política-privada-por-projeto).
+- Private per-project management through `docatlas link-policy status|grant|revoke`, with explicit authorization for changes.
+- Opt-in parity with MCP via `--use-link-policy`; `restricted_link` diagnostics do not make targets searchable.
+- Safe assisted setup for restricted links. See [link policy](plugins/doc-atlas/references/mcp.md#restricted-links-and-private-project-policy).
 
-## Novidades da 0.8.0-beta.1
+## What's new in 0.8.0-beta.1
 
-- Adoção incremental com `setup-status`: encerra quando o projeto já está atualizado.
-- Integrações por projeto para Claude Code e Antigravity: consulte [integrações](plugins/doc-atlas/references/integracoes.md). O status do cliente não comprova instalação ou conexão.
-- `validate --force` executa validação integral; `validate --changed` tenta reaproveitar análise anterior e informa fallback. O cache persistente de validação exige `DOCATLAS_VALIDATION_CACHE_DIR` privado e fora do projeto; sem ele, não há compartilhamento persistente entre processos.
-- Protocolo v6 de recuperação de código/documentação e persistência incremental do índice de símbolos.
-- Instalação assistida de CLI/PATH/MCP com consentimento explícito, sem sobrescrever configurações personalizadas.
-- `docatlas gain` e `docatlas stats`: métricas locais em SQLite, filtros por projeto/período e análise opcional de logs Codex.
+- Incremental adoption with `setup-status`: stop when the project is already up to date.
+- Project-level Claude Code and Antigravity integrations: see [integrations](plugins/doc-atlas/references/integrations.md). Client status does not establish installation or connection.
+- `validate --force` runs full validation; `validate --changed` attempts to reuse previous analysis and reports fallback. Persistent validation caching requires a private `DOCATLAS_VALIDATION_CACHE_DIR` outside the project; without it there is no persistent cross-process reuse.
+- Guide v6 for code/documentation retrieval and incremental symbol-index persistence.
+- Assisted CLI/PATH/MCP installation with explicit consent, without overwriting custom configuration.
+- `docatlas gain` and `docatlas stats`: local SQLite metrics, project/time filters, and optional Codex log analysis.
 
-Esta é uma pré-release para validação prática, não a versão estável. Veja o [changelog](plugins/doc-atlas/CHANGELOG.md), a [documentação de instalação](plugins/doc-atlas/references/instalacao.md) e a [metodologia de benchmarks](benchmarks/README.md).
+This is a pre-release for practical validation, not a stable version. See the [changelog](plugins/doc-atlas/CHANGELOG.md), [installation documentation](plugins/doc-atlas/references/installation.md), and [benchmark methodology](benchmarks/README.md).
 
-## Distribuição desta pré-release
+## Pre-release distribution
 
-O pacote inclui seis executáveis. Consulte [proveniência e status dos builds](plugins/doc-atlas/bin/BUILD-STATUS.json) e [SHA-256](plugins/doc-atlas/bin/SHA256SUMS). Os binários não possuem assinatura externa.
+The package contains six executables. See [build provenance and status](plugins/doc-atlas/bin/BUILD-STATUS.json) and [SHA-256](plugins/doc-atlas/bin/SHA256SUMS). Binaries are not externally signed.
 
-## Instalação e atualização
+## Installation and updates
 
 ```powershell
 codex plugin marketplace add filaupe/Skills --ref marketplace
 codex plugin add doc-atlas@filaupe-skills
 ```
 
-Para atualizar uma instalação existente que já usa a branch marketplace:
+To update an installation already using the marketplace branch:
 
 ```powershell
 codex plugin marketplace upgrade filaupe-skills
 codex plugin add doc-atlas@filaupe-skills
 ```
 
-A branch marketplace é o canal de distribuição dos pacotes verificados. Se a origem antiga do marketplace aponta para main, migre uma vez o registro, pois o Codex recusa adicionar a mesma origem com outro ref. Consulte as notas da [pré-release](https://github.com/filaupe/Skills/releases) para saber quais plataformas foram efetivamente publicadas. A branch main contém o código-fonte e pode conter binários de uma versão anterior; os instaladores recusam binários com versão diferente do manifesto. O projeto suporta builds para Windows, Linux e macOS (x64/ARM64). Nas plataformas empacotadas, o CLI não exige Rust, Python, Node ou modelos de IA locais em tempo de uso.
+The marketplace branch distributes verified packages. If the old marketplace points to main, migrate its registration once: Codex refuses adding the same source with a different ref. See [pre-release notes](https://github.com/filaupe/Skills/releases) for platforms actually published. Main contains source and may contain binaries from an earlier version; installers reject binaries whose version differs from the manifest. Builds support Windows, Linux, and macOS on x64/ARM64. On packaged platforms, the CLI requires no Rust, Python, Node, or local AI model at runtime.
 
-Para desenvolvimento, siga [AGENTS.md](AGENTS.md): execute os testes de código localmente, faça commit e push e confirme a publicação do pacote no repositório remoto antes de testar a instalação ou atualização do marketplace no Codex. Se precisar validar um candidato separado, use uma branch remota dedicada, sem instalar um segundo marketplace simultaneamente. Não crie marketplaces locais. Se a publicação falhar, mantenha a versão oficial instalada e reporte a pendência.
+For development follow [AGENTS.md](AGENTS.md): run local code tests, commit and push, and confirm remote package publication before testing marketplace installation or updates in Codex. If a separate candidate is required, use a dedicated remote branch without installing a second marketplace simultaneously. Never create local marketplaces. If publication fails, keep the official installation and report the pending work.
 
-Migração da origem antiga (somente para quem já adicionou filaupe-skills sem a ref marketplace):
+Migrate the old source only if filaupe-skills was previously added without the marketplace ref:
 
 ```powershell
 codex plugin marketplace remove filaupe-skills
@@ -60,11 +60,11 @@ codex plugin marketplace add filaupe/Skills --ref marketplace
 codex plugin add doc-atlas@filaupe-skills
 ```
 
-A remoção acima afeta apenas o marketplace filaupe-skills; não remova outros marketplaces. O CLI gerenciado, o banco de métricas e o registro MCP por caminho estável são independentes.
+This removes only the filaupe-skills marketplace; do not remove others. The managed CLI, metrics database, and stable-path MCP registration are independent.
 
-### Instalação do CLI no PATH e registro do MCP
+### CLI installation and MCP registration
 
-Execute uma vez o script da instalação (ajuste a versão ao pacote instalado) e repita após cada atualização. No Windows, ele copia o executável para %LOCALAPPDATA%/DocAtlas/bin, inclui o diretório no PATH do usuário e registra o MCP pelo caminho estável. Use -NoPath para não modificar o PATH ou -SkipCliInstall para registrar diretamente o pacote. Linux/macOS instalam em ~/.local/bin; se a pasta não estiver no PATH, o script imprime a instrução de exportação. O Codex não garante alteração do PATH global ao instalar apenas o plugin; não usamos hooks automáticos para isso.
+Run the installed package script once, adjusting its version, and repeat after updates. On Windows it copies the executable to %LOCALAPPDATA%/DocAtlas/bin, adds the directory to the user PATH, and registers MCP using the stable path. Use `-NoPath` to preserve PATH or `-SkipCliInstall` to register the package directly. Linux/macOS install to `~/.local/bin`; if absent from PATH the script prints the export instruction. Installing only the plugin does not guarantee a global PATH change; no automatic hooks are used.
 
 ```powershell
 $homeCodex = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
@@ -78,9 +78,9 @@ Linux/macOS:
 sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.4/scripts/register-mcp.sh"
 ```
 
-O registro é independente da instalação da skill. Não fixe o cwd na pasta do plugin. Abra uma nova sessão no projeto. Não há hooks ou mudanças no AGENTS global. Use `codex mcp remove docatlas` para remover o servidor. Consulte [MCP](plugins/doc-atlas/references/mcp.md) e [perfil compacto opcional](plugins/doc-atlas/references/ativacao.md).
+Registration is independent of skill installation. Do not set cwd to the plugin directory. Open a new session in the project. No hooks or global AGENTS changes are made. Use `codex mcp remove docatlas` to remove the server. See [MCP](plugins/doc-atlas/references/mcp.md) and the [optional compact profile](plugins/doc-atlas/references/activation.md).
 
-## Monitoramento local
+## Local monitoring
 
 ```powershell
 docatlas gain
@@ -90,72 +90,93 @@ docatlas stats --json
 docatlas stats --codex-log "C:/path/to/session.jsonl"
 ```
 
-As chamadas CLI e MCP gravam somente dados numéricos e identificadores com hash salgado, no SQLite local. Não há envio de telemetria, nem leitura automática de históricos do Codex. A comparação `gain` é uma estimativa de contexto (bytes UTF-8 / 4), usando o tamanho integral dos arquivos selecionados como evidência; não mede economia causal de tokens do agente. Para medir tokens reais, forneça explicitamente um log JSONL. Consulte [monitoramento](plugins/doc-atlas/references/monitoramento.md).
+CLI and MCP calls store only numeric data and salted identifiers in local SQLite. No telemetry is sent and Codex histories are not read automatically. `gain` estimates context as UTF-8 bytes / 4, using full selected evidence files as a baseline; it does not measure causal agent token savings. For observed tokens, explicitly provide a JSONL log. See [monitoring](plugins/doc-atlas/references/monitoring.md).
 
-O histórico inicia no primeiro uso bem-sucedido com coleta habilitada. Para acompanhar um projeto, execute `docatlas stats --project --days 7` dentro de sua raiz. A coleta depende de permissão de escrita no diretório local de métricas; uma falha de coleta não impede a consulta. Os exemplos sintéticos de benchmark não devem contaminar o histórico operacional. Use `$env:DOCATLAS_METRICS = '0'` no PowerShell quando desejar desabilitar a coleta.
+History starts with the first successful call while collection is enabled. To monitor one project, run `docatlas stats --project --days 7` in its root. Collection requires write access to the local metrics directory; collection failure does not block a query. Synthetic benchmarks must not contaminate operational history. Set `$env:DOCATLAS_METRICS = '0'` in PowerShell to disable collection.
 
-## Instalação assistida na primeira adoção
+## Assisted installation during initial adoption
 
-Se preferir não executar os instaladores manualmente, invoque `$doc-atlas-setup` após instalar o plugin. O agente verifica CLI, PATH e MCP sem escrita e pede autorização apenas para as ações necessárias. Se tiver acabado de instalar/atualizar o CLI ou o MCP, abra uma nova sessão Codex para carregar a configuração. Se o ambiente estiver pronto, não pede permissão. A negativa não impede a adoção com ferramentas compatíveis. Veja [instalação assistida](plugins/doc-atlas/references/instalacao.md).
+To avoid running installers manually, invoke `$doc-atlas-setup` after installing the plugin. The agent checks CLI, PATH, and MCP without writing and requests authorization only for required actions. Open a new Codex session after installing or updating the CLI or MCP. No permission is requested when the environment is ready. Denial does not prevent adoption using compatible tools. See [assisted installation](plugins/doc-atlas/references/installation.md).
 
-## Uso: adote uma vez, consulte normalmente
+## Usage: adopt once, query normally
 
 ### Skills
 
-| Skill | Responsabilidade |
+| Skill | Responsibility |
 | --- | --- |
-| [`$doc-atlas-setup`](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | Adoção inicial, organização, migração e instalação do protocolo no AGENTS.md. |
-| [`$doc-atlas-audit`](plugins/doc-atlas/skills/doc-atlas-audit/SKILL.md) | Diagnóstico documental somente leitura. |
-| [`$doc-atlas-maintain`](plugins/doc-atlas/skills/doc-atlas-maintain/SKILL.md) | Atualizações incrementais da documentação e dos índices afetados. |
+| [`$doc-atlas-setup`](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | Initial adoption, organization, migration, and installation of the project guide. |
+| [`$doc-atlas-audit`](plugins/doc-atlas/skills/doc-atlas-audit/SKILL.md) | Read-only documentation diagnostics. |
+| [`$doc-atlas-maintain`](plugins/doc-atlas/skills/doc-atlas-maintain/SKILL.md) | Incremental updates to affected documentation and indexes. |
 
-Não há skill de busca: o AGENTS.md orienta o uso direto do MCP/CLI nas tarefas pertinentes. As três skills compartilham `plugins/doc-atlas/references/` e `plugins/doc-atlas/bin/`, sem cópias dos executáveis.
+There is no search skill: AGENTS.md guides direct MCP/CLI use for relevant tasks. The three skills share `plugins/doc-atlas/references/` and `plugins/doc-atlas/bin/`, without duplicating executables.
 
-No projeto a adotar, invoque:
+In the project to adopt, invoke:
 
 ```text
-Use $doc-atlas-setup para adotar ou atualizar este projeto.
+Use $doc-atlas-setup to adopt or update this project.
 ```
 
-Após o preflight de ambiente (quando aplicável), a verificação do projeto começa por `docatlas setup-status --root .` ou pelo MCP `setup-status`. Com `up_to_date`, a skill encerra após verificar schema 2, hub, AGENTS.md e README. Quando há ajustes, a adoção organiza ou migra a documentação, instala ou atualiza o guia no AGENTS.md e integra o link no README. O fluxo preserva instruções personalizadas, fatos e autoria e valida antes e depois da migração. Consultas e auditorias somente leitura nunca iniciam setup.
+After environment preflight, when applicable, project inspection begins with `docatlas setup-status --root .` or MCP `setup-status`. With `up_to_date`, the skill stops after checking schema 2, the hub, the client guide, and README. When changes are needed, adoption organizes or migrates documentation, installs or updates the guide, and integrates the README link. The workflow preserves custom instructions, facts, and authorship and validates before and after migration. Read-only queries and audits never start setup. Use `--client codex|claude|antigravity` to inspect a specific integration; Claude Code uses CLAUDE.md, while Codex and Antigravity use AGENTS.md.
 
-| Operação | Exemplo |
+| Operation | Example |
 | --- | --- |
-| Adoção | Use $doc-atlas-setup para adotar ou atualizar este projeto. |
-| Consulta | Qual é o contrato de sessão? Confira código e documentação. |
-| Impacto | Quais documentos devem ser revistos se eu renomear este arquivo? |
-| Auditoria | Use $doc-atlas-audit para auditar links e documentos órfãos sem editar. |
-| Manutenção | Use $doc-atlas-maintain para atualizar somente a documentação afetada. |
+| Adoption | Use $doc-atlas-setup to adopt or update this project. |
+| Query | What is the session contract? Check code and documentation. |
+| Impact | Which documents should be reviewed if I rename this file? |
+| Audit | Use $doc-atlas-audit to audit links and orphaned documents without editing. |
+| Maintenance | Use $doc-atlas-maintain to update only affected documentation. |
 
-O guia de adoção instala um protocolo obrigatório de primeira recuperação pela DocAtlas em tarefas pertinentes, com fallback MCP → CLI → índice e exceções para leituras simples ou contexto suficiente. Não é necessário invocar a skill novamente nas sessões posteriores. O schema documental permanece 2; migre o guia em projetos existentes por uma nova adoção. Veja [adoção](plugins/doc-atlas/references/adocao.md) e [estrutura](plugins/doc-atlas/references/estrutura.md).
+The adoption guide requires DocAtlas as the first retrieval for relevant tasks, with MCP → CLI → index fallback and exceptions for simple reads or sufficient context. Later sessions do not need to invoke the skill again. The documentation schema remains 2; update existing guides through another adoption invocation. See [adoption](plugins/doc-atlas/references/adoption.md) and [structure](plugins/doc-atlas/references/structure.md).
 
-### Adoção segura
+### Safe adoption
 
-Migração conduzida pelo agente com diagnóstico inicial, preparação em cópia isolada, validação e plano reversível. O protocolo no AGENTS.md pode ser instalado independentemente da conformidade documental. Catálogos de acervo opcionais permitem preservar originais históricos nos caminhos existentes. O núcleo Rust permanece somente leitura. Veja [transação](plugins/doc-atlas/references/transacao.md) e [estrutura](plugins/doc-atlas/references/estrutura.md).
+The agent performs migration with initial diagnostics, an isolated preparation copy, validation, and a reversible plan. The project protocol can be installed independently of documentation compliance. Optional archive catalogs preserve historical originals at their existing paths. The Rust core remains read-only with respect to project files. See [transaction](plugins/doc-atlas/references/transaction.md) and [structure](plugins/doc-atlas/references/structure.md).
 
-## Núcleo nativo 0.8.0-beta.4
+## Native core
 
-- Busca BM25 por seções (Tantivy), aliases, referências ao código, relações e cache incremental; persistência opcional fora do projeto, controlada pelo host.
-- `project_context` reúne recuperação documental, descoberta de símbolos, mapas de arquivos, análise de impacto, auditoria e leitura de seções. Ferramentas anteriores permanecem disponíveis.
-- Tree-sitter para C#, TypeScript/TSX, JavaScript, Python e Rust. Análise sintática, não resolução semântica nem grafo de chamadas.
-- Grafo de relações explícitas, backlinks, dependências e candidatos a impacto. Nenhuma escrita automática em consultas.
+- Section-based BM25 search (Tantivy), aliases, code references, explicit relations, and incremental caching.
+- Unicode canonical normalization and segmentation, while preserving original evidence, exact identifiers, paths, and meaningful marks. Queries should use the content's language; the existing PT–EN technical vocabulary bridge remains available.
+- `project_context` combines document retrieval, symbol discovery, file maps, impact analysis, audits, and section reads. Earlier tools remain available.
+- Tree-sitter for C#, TypeScript/TSX, JavaScript, Python, and Rust. This is syntax analysis, not semantic resolution or a call graph.
+- A graph of explicit relations, backlinks, dependencies, and impact candidates. Queries never write project files.
 
-O schema documental continua 2; o guia possui versão própria. Adoção e organização são executadas pelo agente conforme permissões do projeto. Rust/MCP são somente leitura em relação aos arquivos do projeto. Resultados podem ser incompletos. Consulte [índice e grafo](plugins/doc-atlas/references/conhecimento.md), [código e impacto](plugins/doc-atlas/references/codigo-e-impacto.md) e [CLI](plugins/doc-atlas/references/nativo.md).
+The documentation schema remains 2; the guide has its own version. The agent performs adoption and organization under project permissions. Results may be incomplete. See [index and graph](plugins/doc-atlas/references/knowledge.md), [code and impact](plugins/doc-atlas/references/code-and-impact.md), and [CLI](plugins/doc-atlas/references/native.md).
 
-## Desenvolvimento e distribuição
+### Persistent index consent
 
-Rust >= 1.90 e Cargo são necessários apenas para compilar. Use `cargo test --locked` e `cargo build --release --locked`. O executável Windows x64 usa CRT estático. Os builds multiplataforma usam a matriz nativa de GitHub Actions ou, alternativamente, a imagem Docker fixada no script. Para reproduzir:
+```powershell
+docatlas cache --root . status
+# Only after the operator authorizes persistence for this project:
+docatlas cache --root . enable --yes
+docatlas cache --root . stats
+docatlas cache --root . disable
+# Remove only this project's cached indexes, after confirming deletion:
+docatlas cache --root . clear --project --yes
+```
+
+Cache directories are private and external to projects. `DOCATLAS_CACHE_DIR` and `--cache-dir` choose the directory and never authorize persistence by themselves. Revocation stops reuse without deleting data. Unavailable, unsafe, corrupt, or unverifiable cache state falls back to memory with an explicit reason. Corrupt or interrupted persistent generations remain untouched; `clear --project --yes` recovers that project's cache without revoking consent. Idle MCP sessions do not hold reader leases between queries. Automatic daily cleanup uses private last-used records, defaults to 30 inactive days and 5 GiB, and preserves active generations; configure it with `DOCATLAS_CACHE_MAX_AGE_DAYS` and `DOCATLAS_CACHE_MAX_BYTES`. CLI/MCP `setup-status` expose read-only `index_cache` status. Validation diagnostics use a separate opt-in through `DOCATLAS_VALIDATION_CACHE_DIR`. See [cache details](plugins/doc-atlas/references/code-and-impact.md#persistent-index-cache).
+
+### Repository language and path migration
+
+Repository-owned content and new file names are English. This rule does not require English in user projects, source documentation, or conversations. Multilingual compatibility fixtures, third-party licenses, and historical benchmark evidence retain their original content.
+
+Reference file names now use English without aliases for the former Portuguese paths. External links to removed paths may break; update them using the [path migration table](plugins/doc-atlas/references/migration.md#repository-reference-paths).
+
+## Development and distribution
+
+Rust >= 1.90 and Cargo are needed only for compilation. Use `cargo test --locked` and `cargo build --release --locked`. The Windows x64 executable uses a static CRT. Cross-platform builds use the native GitHub Actions matrix or the Docker image pinned by the script. To reproduce:
 
 ```powershell
 .\build-release.ps1 -DockerContext g15 -StageUnixExecutables
 ```
 
-Omita `-DockerContext` para usar o contexto atual. Windows ARM64 e macOS precisam de teste de execução nos sistemas-alvo; Linux ARM64 pode ser testado por emulação. Os binários têm SHA-256, não assinatura externa.
+Omit `-DockerContext` to use the current context. Windows ARM64 and macOS require execution tests on their target systems; Linux ARM64 can be tested through emulation. Binaries have SHA-256 checksums, not external signatures.
 
-- [Exemplos](examples/doc-atlas/README.md)
-- [Benchmarks e metodologia](benchmarks/README.md)
+- [Examples](examples/doc-atlas/README.md)
+- [Benchmarks and methodology](benchmarks/README.md)
 
-Os resultados históricos da candidata inicial demonstraram 18/21 tarefas conformes ao critério estrito (85,71%) e redução mediana de 92,47% na persistência do índice de uma alteração. A matriz final com agentes reais foi interrompida; não há comprovação de 80% de economia total no setup nem de 95% de conformidade MCP para a versão publicada. Resultados offline não equivalem a economia de tokens do Codex. Avalie tarefas recorrentes após adoção, prompts neutros, controle sem plugin, acerto factual, latência, tokens em cache e chamadas efetivas.
+Historical results for the initial candidate showed 18/21 tasks meeting the strict criterion (85.71%) and a 92.47% median reduction in index persistence time for one changed file. The final real-agent matrix was interrupted; neither 80% total setup savings nor 95% MCP compliance has been established for the published version. Offline results are not Codex token savings. Evaluate recurring tasks after adoption, neutral prompts, a control without the plugin, factual correctness, latency, cached tokens, and actual calls.
 
-## Licença
+## License
 
-[Unlicense](LICENSE). Consulte o [inventário de dependências e avisos de terceiros](plugins/doc-atlas/licenses/README.md).
+[Unlicense](LICENSE). See the [dependency inventory and third-party notices](plugins/doc-atlas/licenses/README.md).

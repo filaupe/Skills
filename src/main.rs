@@ -12,6 +12,7 @@ mod brief;
 mod code;
 mod codex_usage;
 mod find;
+mod index_cache;
 mod intent;
 mod knowledge;
 mod knowledge_bench;
@@ -110,6 +111,13 @@ enum LinkPolicyCommand {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
+    /// Manage private document and symbol index persistence.
+    Cache {
+        #[command(flatten)]
+        selection: index_cache::Selection,
+        #[command(subcommand)]
+        action: index_cache::Command,
+    },
     /// Show historical local usage, latency, cache and estimated context reduction.
     Stats(metrics::StatsArgs),
     /// Estimate context reduction against full evidence-file reads.
@@ -254,7 +262,7 @@ enum Commands {
         /// Use section-level BM25 instead of the one-shot lexical scan.
         #[arg(long)]
         indexed: bool,
-        /// Host-owned absolute cache directory outside the project (opt-in).
+        /// Select a private cache directory; project consent is still required.
         #[arg(long, requires = "indexed")]
         cache_dir: Option<PathBuf>,
         /// Maximum related documents per query (one-hop; requires --indexed).
@@ -318,7 +326,7 @@ enum Commands {
         #[arg(
             long,
             conflicts_with = "anchor",
-            help = "Heading title, accent/case insensitive; ambiguous titles are rejected"
+            help = "Heading title, canonical Unicode and case insensitive; ambiguous titles are rejected"
         )]
         heading: Option<String>,
         #[arg(long)]
@@ -383,7 +391,7 @@ enum Commands {
         /// Use the legacy scan for retrieval; intended for comparisons and fallback.
         #[arg(long)]
         scan: bool,
-        /// Optional trusted absolute cache directory outside the workspace.
+        /// Select an external private cache directory; this does not grant consent.
         #[arg(long)]
         cache_dir: Option<PathBuf>,
     },
@@ -443,6 +451,10 @@ fn execute(cli: Cli) -> Result<u8, String> {
     let json = cli.json;
     let gain = matches!(&cli.command, Commands::Gain(_));
     match cli.command {
+        Commands::Cache { selection, action } => {
+            emit(&index_cache::run(selection, action)?, pretty)?;
+            Ok(0)
+        }
         Commands::Usage { action } => {
             let report = usage::run(action)?;
             emit(&report, pretty)?;
@@ -520,6 +532,8 @@ fn execute(cli: Cli) -> Result<u8, String> {
             } else {
                 report
             };
+            let mut report = report;
+            report["index_cache"] = index_cache::status(&root, index_cache::override_path(None));
             metrics::setup_status(&report);
             emit(&report, pretty)?;
             Ok(0)
@@ -778,6 +792,9 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 metrics::find_result(&result.result);
                 let code = if result.result.incomplete { 1 } else { 0 };
                 if brief {
+                    if let Some(note) = &result.index.cache_note {
+                        metric_println!("[{note}]");
+                    }
                     brief::find(&result.result);
                 } else {
                     emit(&result, pretty)?;
@@ -1068,7 +1085,27 @@ fn execute(cli: Cli) -> Result<u8, String> {
     }
 }
 
+#[cfg(all(windows, debug_assertions))]
 fn main() -> ExitCode {
+    // Unoptimized Clap builders exceed the default Windows executable stack.
+    match std::thread::Builder::new()
+        .stack_size(4 * 1024 * 1024)
+        .spawn(run_cli)
+    {
+        Ok(cli) => cli.join().unwrap_or(ExitCode::FAILURE),
+        Err(e) => {
+            eprintln!("unable to start CLI: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(all(windows, debug_assertions)))]
+fn main() -> ExitCode {
+    run_cli()
+}
+
+fn run_cli() -> ExitCode {
     let cli = Cli::parse();
     let tracked = match &cli.command {
         Commands::SetupStatus { root, .. } => Some((root, "setup-status")),

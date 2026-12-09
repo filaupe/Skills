@@ -485,7 +485,7 @@ fn setup_status_mcp_matches_cli_without_changes() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("project");
     fs::create_dir_all(root.join("docs")).unwrap();
-    let guide = include_str!("../plugins/doc-atlas/references/adocao.md");
+    let guide = include_str!("../plugins/doc-atlas/references/adoption.md");
     let guide = &guide[guide.find("<!-- doc-atlas:agents -->").unwrap()..];
     let end =
         guide.find("<!-- /doc-atlas:agents -->").unwrap() + "<!-- /doc-atlas:agents -->".len();
@@ -633,4 +633,40 @@ fn context_handles_audit_and_impact_without_internal_limits() {
         body.contains("max_chars adjusted to 12000") && body.chars().count() <= 12000,
         "{body}"
     );
+}
+
+#[test]
+fn mcp_exposes_match_states_and_respects_tight_output_budgets() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir(temp.path().join("docs")).unwrap();
+    for (name, text) in [
+        ("cache.md", "# Cache\nCache invalidation CACHE-731\n"),
+        ("a.md", "# Queue\nQueue policy TIE-100\n"),
+        ("b.md", "# Queue\nQueue policy TIE-101\n"),
+    ] {
+        fs::write(temp.path().join("docs").join(name), text).unwrap();
+    }
+    let mut session = Session::start(temp.path());
+    session.request(1, "initialize", json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"synthetic-match-status","version":"1"}}));
+    session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let result = session.request(2, "tools/call", json!({"name":"retrieve_docs","arguments":{
+        "queries":["cache invalidation","cache invalidation missingterm","queue policy","nowhereword"],
+        "max_chars":2000,"limit_per_query":1
+    }}));
+    let text = result["result"]["content"][0]["text"].as_str().unwrap();
+    for status in ["complete", "partial", "ambiguous", "absent"] {
+        assert!(text.contains(&format!("[match: {status}]")), "{text}");
+    }
+    assert!(text.contains("missingterm"), "{text}");
+    assert!(!text.contains("confidence"), "{text}");
+    assert!(text.chars().count() <= 2000);
+    let result = session.request(3, "tools/call", json!({"name":"retrieve_docs","arguments":{
+        "queries":["cache invalidation","cache invalidation missingterm","queue policy","nowhereword"],
+        "max_chars":256,"limit_per_query":1
+    }}));
+    let text = result["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.chars().count() <= 256, "{text}");
+    for status in ["complete", "partial", "ambiguous", "absent"] {
+        assert!(text.contains(&format!("[match: {status}]")), "{text}");
+    }
 }

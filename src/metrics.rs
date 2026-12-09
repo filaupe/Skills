@@ -395,9 +395,10 @@ pub fn find_result(result: &crate::find::FindResult) {
         for h in &g.hits {
             excerpt_limited(h.truncated);
             partial_match(
-                h.match_note
-                    .as_ref()
-                    .is_some_and(|n| n.starts_with("partial")),
+                g.match_status.needs_qualification()
+                    || h.match_note
+                        .as_ref()
+                        .is_some_and(|n| n.starts_with("partial")),
             );
             if !h.text.is_empty() {
                 evidence(&h.path);
