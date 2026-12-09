@@ -1,3 +1,8 @@
+# DocAtlas 0.8.0-beta.6
+
+- Full setup resolves optional project index-cache consent before the documentation fast exit, including already-current projects. The agent requests approval only when needed, runs and verifies the CLI grant, and respects declined or revoked consent.
+- Read-only and integration-only workflows do not change cache consent; validation diagnostic persistence remains independent of index consent. No change to index formats or the cache engine.
+
 # DocAtlas 0.8.0-beta.5
 
 - Windows agent-usage imports resolve the database and SQLite sidecars through the verified private directory, so conventional paths support reimport and comparison without weakening link or ACL checks.

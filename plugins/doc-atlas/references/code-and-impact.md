@@ -33,6 +33,8 @@ The list prioritizes explicit references, then declared dependencies, then menti
 
 MCP uses an in-memory session cache unless the operator explicitly authorizes persistence for the canonical project and selected directory. `docatlas cache --root PROJECT enable --yes` grants consent only after operator approval. An optional `--cache-dir` selects a private absolute directory outside repositories; `DOCATLAS_CACHE_DIR` selects it through the environment. Neither selector grants consent. The model-facing MCP surface can inspect cache state but cannot grant or revoke it. CLI and MCP `setup-status` expose the read-only `index_cache` fields `enabled`, `mode`, `reason`, and `cache_dir`; inspection neither creates consent configuration nor changes authorization.
 
+During full `doc-atlas-setup`, the agent checks consent before the documentation fast exit, offers activation for an unconfigured project, and executes and verifies the CLI grant after explicit approval. The operator does not need to enter commands. Existing grants are reused; revocation, denial, unavailable tooling, and unsafe storage are respected. Read-only or integration-only workflows do not solicit consent unless requested. Diagnostic persistence is a separate host-level opt-in and is not changed by this flow.
+
 Default locations:
 
 | Platform | Index directory | Consent directory |

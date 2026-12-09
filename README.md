@@ -4,7 +4,11 @@ Plugin and skill marketplace for AI agents, with Codex, Claude Code and Antigrav
 
 | Plugin | Version | Description |
 | --- | --- | --- |
-| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.8.0-beta.5 (pre-release) | Documentation adoption, migration, and local project intelligence. |
+| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.8.0-beta.6 (pre-release) | Documentation adoption, migration, and local project intelligence. |
+
+## What's new in 0.8.0-beta.6
+
+- Assisted per-project index-cache consent during full setup, including already-current projects. No manual commands or repeated grants; diagnostic persistence remains independent.
 
 ## What's new in 0.8.0-beta.5
 
@@ -75,14 +79,14 @@ Run the installed package script once, adjusting its version, and repeat after u
 
 ```powershell
 $homeCodex = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
-$plugin = Join-Path $homeCodex 'plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.5'
+$plugin = Join-Path $homeCodex 'plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.6'
 & (Join-Path $plugin 'scripts/register-mcp.ps1')
 ```
 
 Linux/macOS:
 
 ```sh
-sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.5/scripts/register-mcp.sh"
+sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.6/scripts/register-mcp.sh"
 ```
 
 Registration is independent of skill installation. Do not set cwd to the plugin directory. Open a new session in the project. No hooks or global AGENTS changes are made. Use `codex mcp remove docatlas` to remove the server. See [MCP](plugins/doc-atlas/references/mcp.md) and the [optional compact profile](plugins/doc-atlas/references/activation.md).
@@ -123,7 +127,7 @@ In the project to adopt, invoke:
 Use $doc-atlas-setup to adopt or update this project.
 ```
 
-After environment preflight, when applicable, project inspection begins with `docatlas setup-status --root .` or MCP `setup-status`. With `up_to_date`, the skill stops after checking schema 2, the hub, the client guide, and README. When changes are needed, adoption organizes or migrates documentation, installs or updates the guide, and integrates the README link. The workflow preserves custom instructions, facts, and authorship and validates before and after migration. Read-only queries and audits never start setup. Use `--client codex|claude|antigravity` to inspect a specific integration; Claude Code uses CLAUDE.md, while Codex and Antigravity use AGENTS.md.
+After environment preflight, when applicable, project inspection begins with `docatlas setup-status --root .` or MCP `setup-status`. With `up_to_date`, the skill skips documentation changes; full setup first checks optional persistent index-cache consent and, for a project without consent, offers to configure it. After approval the agent runs and verifies the project-bound grant, so no manual command is required. When changes are needed, adoption organizes or migrates documentation, installs or updates the guide, and integrates the README link. The workflow preserves custom instructions, facts, and authorship and validates before and after migration. Read-only queries and audits never start setup. Use `--client codex|claude|antigravity` to inspect a specific integration; Claude Code uses CLAUDE.md, while Codex and Antigravity use AGENTS.md.
 
 | Operation | Example |
 | --- | --- |

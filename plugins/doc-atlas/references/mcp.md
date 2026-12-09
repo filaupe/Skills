@@ -1,4 +1,4 @@
-# DocAtlas MCP (0.8.0-beta.5)
+# DocAtlas MCP (0.8.0-beta.6)
 
 Local STDIO server in Rust/RMCP. It does not access the network, write project files, execute commands found in documents, or install runtimes. The skill performs authorized adoption and documentation changes; MCP queries do not perform setup.
 
@@ -59,7 +59,7 @@ Incomplete-search warnings distinguish incomplete documents, read errors, scan l
 
 ## Persistent cache authorization
 
-`DOCATLAS_CACHE_DIR` and explicit `--cache-dir` select a private absolute directory outside repositories; the explicit flag takes precedence. Persistence additionally requires valid operator consent for that canonical project and directory. Without consent, indexes remain in memory and the reason is reported. CLI and MCP `setup-status` report read-only `index_cache` fields `enabled`, `mode`, `reason`, and `cache_dir` without creating consent configuration or changing authorization. MCP cannot enable, disable, or clear caches. Use the CLI's `cache` commands after appropriate operator authorization.
+`DOCATLAS_CACHE_DIR` and explicit `--cache-dir` select a private absolute directory outside repositories; the explicit flag takes precedence. Persistence additionally requires valid operator consent for that canonical project and directory. Without consent, indexes remain in memory and the reason is reported. CLI and MCP `setup-status` report read-only `index_cache` fields `enabled`, `mode`, `reason`, and `cache_dir` without creating consent configuration or changing authorization. MCP cannot enable, disable, or clear caches. During full setup, the agent uses this read-only state before the documentation fast exit and performs the approved project-bound grant with the verified CLI. Use the CLI's `cache` commands after appropriate operator authorization.
 
 Content, inventory, exclusions, permissions, format, and scope are revalidated before reuse. Documentation format 5 and symbol format 3 invalidate incompatible derived indexes without modifying source documents; symbol snapshots and incremental records are SHA-256-verified. Corrupt cache state or interrupted generation publication falls back to memory explicitly and leaves the rejected persistent data untouched. The operator can recover with `cache clear --project --yes` without revoking consent. Reader leases last only for active queries; idle MCP sessions do not prevent revocation or clearing.
 

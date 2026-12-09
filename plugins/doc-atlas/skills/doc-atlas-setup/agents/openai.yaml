@@ -1,4 +1,4 @@
 interface:
   display_name: "DocAtlas Setup"
   short_description: "Configure, organize, and migrate documentation"
-  default_prompt: "Use $doc-atlas-setup to adopt or migrate this project: organize documentation, update the client project guide, and validate its structure."
+  default_prompt: "Use $doc-atlas-setup to configure this project: check documentation and the client guide, offer persistent index caching, and migrate only when needed."
