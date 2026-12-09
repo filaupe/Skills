@@ -27,6 +27,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: sh scripts/test-setup-environment.sh
-      - run: cargo +stable run --locked -- validate --root examples/doc-atlas/small-project
-      - run: cargo +stable run --locked -- validate --root examples/doc-atlas/large-project
+      - run: cargo +stable run --locked -- validate --force --root examples/doc-atlas/small-project
+      - run: cargo +stable run --locked -- validate --force --root examples/doc-atlas/large-project
       - run: cargo +stable run --locked -- bench --areas 3 --topics 15 --samples 6

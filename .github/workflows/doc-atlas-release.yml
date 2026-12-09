@@ -80,8 +80,8 @@ jobs:
         run: |
           exe="target/$TARGET/release/docatlas$SUFFIX"
           "$exe" --version
-          "$exe" validate --root examples/doc-atlas/small-project
-          "$exe" validate --root examples/doc-atlas/large-project
+          "$exe" validate --force --root examples/doc-atlas/small-project
+          "$exe" validate --force --root examples/doc-atlas/large-project
           "$exe" bench --areas 3 --topics 15 --samples 6
           mkdir -p dist
           cp "$exe" "dist/docatlas$SUFFIX"

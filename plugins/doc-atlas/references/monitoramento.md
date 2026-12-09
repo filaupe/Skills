@@ -32,6 +32,37 @@ Windows: %LOCALAPPDATA%/DocAtlas/metrics/usage-v1.sqlite3. Linux/macOS: $XDG_STA
 
 DOCATLAS_METRICS=0 desabilita coleta (sem apagar histórico). DOCATLAS_METRICS_DEBUG=1 mostra falhas de coleta em stderr. Em sandbox que não permita gravação externa, a operação continua e a métrica pode ser omitida: não contorne permissões. Não existe garantia de cobertura de todas as chamadas. Use armazenamento separado ou desabilite a coleta para benchmarks/testes.
 
+## Uso observado de Codex, Claude Code e Antigravity
+
+```text
+docatlas usage import --client codex --file codex.jsonl --manifest control.json
+docatlas usage import --client claude --file claude.jsonl
+docatlas usage import --client antigravity --file agy.jsonl
+docatlas usage compare --client codex --days 7
+docatlas gain --client codex --days 7 --json
+```
+
+Importe um arquivo de uma execução por chamada. O Codex aceita eventos de `codex exec --json` ou rollouts reconhecidos. Claude Code e Antigravity aceitam o resultado JSON ou o stream JSONL do modo headless. Para comparar, use sessões novas com um prompt por execução. Use os streams para observar chamadas de ferramentas. O importador deixa os campos indisponíveis como `null`.
+
+Na contagem normalizada, a entrada Claude inclui criação e leitura de cache. A entrada Codex já inclui a leitura de cache. Os resultados de Antigravity usam a contagem final publicada no próprio log. Os detalhes de cache e raciocínio são campos separados e não são somados de novo ao total. Ferramentas e DocAtlas contam eventos reconhecidos pelo adaptador, não ações inferidas do texto da resposta.
+
+Para tornar uma execução elegível à comparação, forneça `--manifest` com os seguintes campos JSON:
+
+| Campo | Valor |
+| --- | --- |
+| `schema` | `1` |
+| `client_version`, `provider`, `model`, `effort` | Identificadores da versão e da configuração usadas |
+| `pair_id`, `task_id` | Identificadores estáveis e iguais nos dois braços |
+| `variant` | `control` ou `docatlas` |
+| `fixture_sha256`, `prompt_sha256`, `config_sha256` | 64 dígitos hexadecimais. A configuração representa as condições comuns, incluindo permissões e excluindo a ativação do DocAtlas |
+| `rtk_enabled` | Valor booleano que indica uso do RTK |
+| `task_success` | Booleano dado por avaliação explícita da resposta. Use `null` ou omita enquanto a correção factual for desconhecida |
+| `duration_ms` | Duração observada pelo executor, opcional. Usada somente quando o cliente não fornece duração |
+
+O comparador exige um braço de cada variante no mesmo cliente, com configuração equivalente, execução concluída, resposta correta e tokens disponíveis. Agrega a diferença de consumo por cliente, provedor e modelo. A janela `--days` usa a data de importação local. Um par fica excluído quando a janela contém apenas um dos braços. `gain --client` acrescenta uma seção de uso real ao relatório global de estimativa de contexto.
+
+As importações ficam em `agent/agent-usage-v1.sqlite3`, dentro do diretório privado de métricas descrito acima. O banco aceita apenas registros normalizados e identificadores protegidos por hash com sal, sem copiar a conversa, o caminho de origem ou os logs. Reimportar o mesmo registro é idempotente. É possível complementar uma avaliação pendente reimportando os mesmos dados com um resultado explícito no manifesto. Demais alterações em um registro importado geram conflito. A importação é explícita e independente da coleta automática controlada por `DOCATLAS_METRICS`.
+
 ## Diagnosticos de economia (beta.4)
 
 - `comparable_coverage_percent` indica a parcela de chamadas com comparacao estrita. `selected_evidence_compression_percent` mede a compactacao dos arquivos selecionados, inclusive chamadas parciais; nao e uma estimativa de economia de tokens do agente. `incomplete_selected_calls` informa quantas nao passaram no criterio estrito.

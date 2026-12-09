@@ -92,6 +92,13 @@ fn directory() -> Option<PathBuf> {
     }
 }
 fn storage_path(root: Option<&Path>, create: bool) -> Result<Option<PathBuf>, String> {
+    database_path(root, create, "usage-v1.sqlite3")
+}
+pub(crate) fn database_path(
+    root: Option<&Path>,
+    create: bool,
+    name: &str,
+) -> Result<Option<PathBuf>, String> {
     let dir = directory().ok_or("metrics directory unavailable or not absolute")?;
     if !dir.is_absolute()
         || dir.parent().is_none()
@@ -105,13 +112,7 @@ fn storage_path(root: Option<&Path>, create: bool) -> Result<Option<PathBuf>, St
         return Err("invalid metrics directory".into());
     }
     // Refuse symlink/reparse points, including directory ancestors and the database.
-    let files = [
-        "usage-v1.sqlite3",
-        "usage-v1.sqlite3-wal",
-        "usage-v1.sqlite3-shm",
-        "usage-v1.sqlite3-journal",
-    ]
-    .map(|n| dir.join(n));
+    let files = ["", "-wal", "-shm", "-journal"].map(|suffix| dir.join(format!("{name}{suffix}")));
     for path in dir.ancestors().chain(files.iter().map(PathBuf::as_path)) {
         if let Ok(m) = fs::symlink_metadata(path) {
             if m.file_type().is_symlink() {
@@ -150,7 +151,7 @@ fn storage_path(root: Option<&Path>, create: bool) -> Result<Option<PathBuf>, St
         }
         builder.create(&dir).map_err(|e| e.to_string())?;
     }
-    let db = dir.join("usage-v1.sqlite3");
+    let [db, ..] = files;
     if !create && !db.is_file() {
         return Ok(None);
     }
@@ -513,6 +514,9 @@ pub struct StatsArgs {
     /// Rolling UTC period, in days. Omit for all history.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=36500))]
     pub days: Option<u32>,
+    /// Report comparable observed usage for this agent in a separate section.
+    #[arg(long, value_enum, conflicts_with = "project")]
+    pub client: Option<crate::usage::Client>,
     /// Explicit Codex JSONL (exec --json or rollout); read locally, never imported.
     #[arg(long, value_name = "FILE")]
     pub codex_log: Vec<PathBuf>,
@@ -700,6 +704,8 @@ pub struct Report {
     by_operation: BTreeMap<String, Summary>,
     by_surface: BTreeMap<String, Summary>,
     codex: Option<crate::codex_usage::Report>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actual_usage: Option<serde_json::Value>,
     methodology: &'static str,
 }
 pub fn report(args: &StatsArgs) -> Result<Report, String> {
@@ -764,9 +770,13 @@ pub fn report(args: &StatsArgs) -> Result<Report, String> {
     } else {
         Some(crate::codex_usage::analyze(&args.codex_log, args.eligible)?)
     };
+    let actual_usage = args
+        .client
+        .map(|client| crate::usage::compare(Some(client), args.days))
+        .transpose()?;
     Ok(Report { schema: 1, collection_enabled: enabled(), database_present, scope: if args.project { "project" } else { "global" }, days: args.days,
         projects: projects.len(), total: total.summary(), by_operation: groups.into_iter().map(|(k,v)| (k,v.summary())).collect(),
-        by_surface: surfaces.into_iter().map(|(k,v)| (k,v.summary())).collect(), codex,
+        by_surface: surfaces.into_iter().map(|(k,v)| (k,v.summary())).collect(), codex, actual_usage,
         methodology: "Local measurements. Strict estimated context reduction compares full evidence files vs response (UTF-8 bytes / 4), not actual model tokens. Selected-evidence compression also includes partial retrieval and is NOT a savings estimate. Historical detail flags may be unavailable. Setup, audit and graph-only operations have no baseline. Codex log usage is separate." })
 }
 pub fn print(r: &Report, gain: bool) {
@@ -878,5 +888,8 @@ pub fn print(r: &Report, gain: bool) {
     println!("\n{}", r.methodology);
     if let Some(c) = &r.codex {
         crate::codex_usage::print(c);
+    }
+    if let Some(actual_usage) = &r.actual_usage {
+        println!("\nObserved model usage (selected client)\n{actual_usage}");
     }
 }

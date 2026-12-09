@@ -19,14 +19,14 @@ struct Baseline {
     errors: Vec<Issue>,
     warnings: Vec<Issue>,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Counts {
     pub baseline: usize,
     pub preexisting: usize,
     pub introduced: usize,
     pub resolved: usize,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Comparison {
     pub errors: Counts,
     pub warnings: Counts,

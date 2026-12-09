@@ -532,8 +532,10 @@ fn setup_status_mcp_matches_cli_without_changes() {
         "tools/call",
         json!({"name":"setup-status","arguments":{"index":"docs/README.md","scopes":["docs"]}}),
     );
-    let scoped: Value =
+    let mut scoped: Value =
         serde_json::from_str(scoped["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(scoped["validation_cache"]["mode"], "reused");
+    scoped.as_object_mut().unwrap().remove("validation_cache");
     assert_eq!(scoped, cli);
     let outside = s.request(
         4,

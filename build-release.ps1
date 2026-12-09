@@ -20,7 +20,7 @@ try {
     Invoke-Checked "cargo" @("build","--release","--locked","--target","x86_64-pc-windows-msvc")
     $native = Join-Path $repo "target/x86_64-pc-windows-msvc/release/docatlas.exe"
     Invoke-Checked $native @("--version")
-    Invoke-Checked $native @("validate","--root","examples/doc-atlas/large-project")
+    Invoke-Checked $native @("validate","--force","--root","examples/doc-atlas/large-project")
     [IO.Directory]::CreateDirectory($stage) | Out-Null
     foreach ($entry in @("Cargo.toml","Cargo.lock","src","tests","examples")) {
         Copy-Item -LiteralPath (Join-Path $repo $entry) -Destination $stage -Recurse

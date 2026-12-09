@@ -1,5 +1,23 @@
 # Benchmarks
 
+## Tokens observados por cliente
+
+`python benchmarks/run-agent-pairs.py --plan-only` mostra as 126 execuções planejadas (sete casos, três pares por caso, três clientes) sem iniciar clientes, acessar contas ou gravar logs. `--client`, `--cases` e `--pairs` permitem uma amostra curta.
+
+Para executar, use uma VM ou contêiner de teste sem arquivos, credenciais, instalações pessoais ou configuração gerenciada herdada. No Windows, use Python 3.13 ou superior para que a criação do diretório restrinja a ACL. Disponibilize somente chaves dedicadas à medição, nas variáveis `DOCATLAS_BENCH_CODEX_API_KEY`, `DOCATLAS_BENCH_ANTHROPIC_API_KEY` e `DOCATLAS_BENCH_GEMINI_API_KEY` conforme os clientes selecionados. Informe um JSON local com uma entrada por cliente (`codex`, `claude`, `antigravity`). Cada entrada contém `executable` (caminho absoluto ao binário nativo), `version`, `provider`, `model` (ID completo) e `effort`. Preserve o mesmo perfil por par. O modo de chave do Antigravity usa `modelProvider: gemini` conforme a [documentação de autenticação da CLI](https://antigravity.google/docs/install/?tab=cli).
+
+```text
+python benchmarks/run-agent-pairs.py --execute --isolated-host --profiles perfis.json --binary CAMINHO_DOCATLAS --private-output DIRETORIO_NOVO --cases 1 --pairs 1
+docatlas usage import --client codex --file DIRETORIO_BRACO/usage.jsonl --manifest DIRETORIO_BRACO/manifest.json
+docatlas usage compare --client codex
+```
+
+O runner usa cópias novas do exemplo sintético `metadata-project`, ordem alternada e home descartável para cada braço. A configuração do MCP e o bloco gerenciado entram no braço DocAtlas. Os arquivos comuns e o prompt têm hashes iguais por par. Cada manifesto começa com `task_success: null`. Use `markers_match` de `status.json` para triagem. Depois de conferir a resposta nos logs e evidências do fixture, registre explicitamente `true` no manifesto de uma execução bem-sucedida com resposta correta, ou `false` para uma resposta avaliada como incorreta. Reimporte o mesmo braço com o manifesto revisado se já importou a execução pendente. O comparador só usa pares com as duas respostas aprovadas.
+
+Timeouts e erros do cliente ficam registrados no `status.json` e a matriz tenta os braços seguintes. O comando retorna erro ao final se houve falhas. Mudanças no fixture ou falhas ao preparar o ambiente isolado interrompem a execução. Confira também as permissões efetivas e o uso do MCP antes de publicar números.
+
+O diretório de saída precisa estar fora de repositórios e contém logs privados, manifestos e estado temporário. O importador recebe somente arquivos indicados explicitamente. `python benchmarks/test-agent-pairs.py` verifica a matriz e os artefatos com subprocessos simulados. A compatibilidade de flags, autenticação e isolamento depende do cliente instalado e precisa de uma execução real no ambiente dedicado.
+
 ## Reexecução e protocolo com agentes reais
 
 Os relatórios de 06/12/2026 registram uma candidata anterior, não a versão publicada: [matriz inicial](results/improvements-initial-20261206.json) e [persistência incremental](results/symbol-persistence-20261206.json). O critério estrito inicial foi atendido em 18/21 tarefas (85,71%); o teste sintético de persistência em Windows x64 obteve redução mediana de 92,47% para um arquivo e 92,34% para quatro. A matriz final não foi concluída por limite de uso; seus resultados parciais não certificam a pré-release. Após a mudança dos binários/skills/prompts, não reutilize checkpoints incompatíveis. Não interprete a estimativa de contexto `gain` como economia medida de tokens.

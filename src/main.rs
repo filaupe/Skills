@@ -25,7 +25,9 @@ mod retrieve;
 mod scope;
 mod setup_review;
 mod setup_status;
+mod usage;
 mod validate;
+mod validation_cache;
 mod validation_delta;
 
 use clap::{Args, Parser, Subcommand};
@@ -112,6 +114,11 @@ enum Commands {
     Stats(metrics::StatsArgs),
     /// Estimate context reduction against full evidence-file reads.
     Gain(metrics::StatsArgs),
+    /// Import and compare explicitly selected agent usage records.
+    Usage {
+        #[command(subcommand)]
+        action: usage::Command,
+    },
     /// Manage private, project-bound MCP link-validation consent.
     LinkPolicy {
         #[command(subcommand)]
@@ -119,6 +126,8 @@ enum Commands {
     },
     /// Check DocAtlas adoption status without changing the project.
     SetupStatus {
+        #[arg(long, value_parser = ["codex", "claude", "antigravity"])]
+        client: Option<String>,
         #[arg(long, default_value = ".")]
         root: PathBuf,
         /// Hub path; defaults to the managed AGENTS.md link or docs/README.md.
@@ -136,6 +145,10 @@ enum Commands {
     },
     /// Validate a documentation hub, index coverage, links, anchors and metadata.
     Validate {
+        #[arg(long, conflicts_with = "changed")]
+        force: bool,
+        #[arg(long)]
+        changed: bool,
         #[command(flatten)]
         scope: ScopeArgs,
         #[arg(long, default_value = "docs/README.md")]
@@ -430,6 +443,11 @@ fn execute(cli: Cli) -> Result<u8, String> {
     let json = cli.json;
     let gain = matches!(&cli.command, Commands::Gain(_));
     match cli.command {
+        Commands::Usage { action } => {
+            let report = usage::run(action)?;
+            emit(&report, pretty)?;
+            Ok(0)
+        }
         Commands::Stats(args) | Commands::Gain(args) => {
             let report = metrics::report(&args)?;
             if json || pretty {
@@ -472,6 +490,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             Ok(0)
         }
         Commands::SetupStatus {
+            client,
             root,
             index,
             scope,
@@ -484,15 +503,30 @@ fn execute(cli: Cli) -> Result<u8, String> {
                     index.as_deref(),
                     &scope,
                     &mcp_link_policy::LinkPolicy::for_workspace(&root)?,
+                    None,
+                    client.as_deref(),
                 )?
             } else {
-                setup_status::check_with_link_roots(&root, index.as_deref(), &scope, &link_root)?
+                setup_status::check_with_link_roots(
+                    &root,
+                    index.as_deref(),
+                    &scope,
+                    &link_root,
+                    client.as_deref(),
+                )?
+            };
+            let report = if let Some(client) = client {
+                setup_status::client_status(&root, report, &client)?
+            } else {
+                report
             };
             metrics::setup_status(&report);
             emit(&report, pretty)?;
             Ok(0)
         }
         Commands::Validate {
+            force,
+            changed,
             scope,
             index,
             link_root,
@@ -529,6 +563,13 @@ fn execute(cli: Cli) -> Result<u8, String> {
             };
             let mut report = validate::Validator::new(project, hub, limits, allow_legacy)
                 .with_link_roots(link_roots)
+                .with_mode(if force {
+                    validate::Mode::Force
+                } else if changed {
+                    validate::Mode::Changed
+                } else {
+                    validate::Mode::Auto
+                })
                 .run();
             if let Some(path) = baseline {
                 validation_delta::compare(&path, &mut report)?;
@@ -537,6 +578,9 @@ fn execute(cli: Cli) -> Result<u8, String> {
             if summary || report_file.is_some() {
                 let mut result = setup_review::diagnostics(&report, None, "all", None, 0, 0)?;
                 result["link_roots"] = json!(report.context.link_roots);
+                if let Some(cache) = &report.validation_cache {
+                    result["validation_cache"] = json!(cache);
+                }
                 if let Some(path) = report_file {
                     let bytes = setup_review::export_json(&scope.root, &path, &report)?;
                     result["artifact_saved"] = json!(true);

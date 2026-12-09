@@ -1,5 +1,7 @@
 use crate::markdown::{self, Document, Link, Target};
 use crate::scope::{self, Project};
+pub(crate) use crate::validation_cache::Cache;
+use crate::validation_cache::{self, Disk, Parsed, Probe, Snapshot};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,7 +38,7 @@ pub struct Issue {
     pub baseline_state: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Metrics {
     pub documents_in_scope: usize,
     pub indexes: usize,
@@ -58,7 +60,7 @@ pub struct ValidationContext {
     pub doc_chars: usize,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Report {
     pub diagnostic_schema: u32,
     pub context: ValidationContext,
@@ -73,6 +75,23 @@ pub struct Report {
     pub warnings: Vec<Issue>,
     pub truncated: bool,
     pub metrics: Metrics,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validation_cache: Option<CacheStats>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    #[default]
+    Auto,
+    Changed,
+    Force,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct CacheStats {
+    pub(crate) mode: String,
+    documents_reused: usize,
+    documents_parsed: usize,
 }
 
 pub struct Validator {
@@ -90,6 +109,16 @@ pub struct Validator {
     routes: BTreeMap<PathBuf, PathBuf>,
     errors: BTreeSet<Issue>,
     warnings: BTreeSet<Issue>,
+    mode: Mode,
+    memory: Option<Cache>,
+    previous: Option<Arc<Snapshot>>,
+    capture: bool,
+    parsed: BTreeMap<PathBuf, ([u8; 32], Arc<Document>)>,
+    probes: BTreeMap<Probe, Result<bool, String>>,
+    optional_warnings: BTreeMap<PathBuf, Vec<String>>,
+    documents_reused: usize,
+    documents_parsed: usize,
+    read_failed: bool,
 }
 
 impl Validator {
@@ -109,11 +138,31 @@ impl Validator {
             routes: BTreeMap::new(),
             errors: BTreeSet::new(),
             warnings: BTreeSet::new(),
+            mode: Mode::Auto,
+            memory: None,
+            previous: None,
+            capture: false,
+            parsed: BTreeMap::new(),
+            probes: BTreeMap::new(),
+            optional_warnings: BTreeMap::new(),
+            documents_reused: 0,
+            documents_parsed: 0,
+            read_failed: false,
         }
     }
 
     pub(crate) fn with_link_roots(mut self, roots: scope::LinkRoots) -> Self {
         self.link_roots = roots;
+        self
+    }
+
+    pub(crate) fn with_mode(mut self, mode: Mode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    pub(crate) fn with_cache(mut self, cache: Option<&Cache>) -> Self {
+        self.memory = cache.cloned();
         self
     }
 
@@ -139,6 +188,51 @@ impl Validator {
         }
     }
 
+    fn read_parsed(&mut self, path: &Path) -> Result<Arc<Document>, String> {
+        if let Some((_, doc)) = self.parsed.get(path) {
+            return Ok(Arc::clone(doc));
+        }
+        let text = self
+            .project
+            .read(path)
+            .inspect_err(|_| self.read_failed = true)?;
+        let hash = self
+            .capture
+            .then(|| validation_cache::digest(text.as_bytes()));
+        let previous = self
+            .previous
+            .as_ref()
+            .and_then(|s| s.docs.get(path))
+            .filter(|entry| Some(entry.hash) == hash);
+        let doc = Arc::new(if let Some(entry) = previous {
+            self.documents_reused += 1;
+            entry.doc.clone()
+        } else {
+            self.documents_parsed += 1;
+            markdown::parse(&text)
+        });
+        if let Some(hash) = hash {
+            self.parsed
+                .insert(path.to_owned(), (hash, Arc::clone(&doc)));
+        }
+        Ok(doc)
+    }
+
+    fn probe(&mut self, probe: Probe) -> Result<bool, String> {
+        let result = probe.observe(&self.project, &self.link_roots);
+        if self.capture {
+            if self
+                .probes
+                .get(&probe)
+                .is_some_and(|prior| prior != &result)
+            {
+                self.read_failed = true;
+            }
+            self.probes.insert(probe, result.clone());
+        }
+        result
+    }
+
     fn load(&mut self, path: &Path) -> Option<Arc<Document>> {
         if let Some(doc) = self.documents.get(path) {
             return Some(Arc::clone(doc));
@@ -146,9 +240,8 @@ impl Validator {
         if self.failed.contains(path) {
             return None;
         }
-        match self.project.read(path) {
-            Ok(text) => {
-                let doc = Arc::new(markdown::parse(&text));
+        match self.read_parsed(path) {
+            Ok(doc) => {
                 for problem in &doc.problems {
                     self.issue(true, "invalid_metadata", path, None, problem);
                 }
@@ -179,10 +272,13 @@ impl Validator {
         let resolved = markdown::resolve(source, &link.target);
         if !route && !self.link_roots.is_empty() && !self.is_catalog_link(source, link) {
             let trusted = match markdown::resolve_trusted_link(source, &link.target) {
-                Ok(Target::Local { path, anchor }) => self
-                    .link_roots
-                    .check(&self.project, &path)
-                    .map(|result| result.map(|()| (path, anchor))),
+                Ok(Target::Local { path, anchor }) => {
+                    match self.probe(Probe::Trusted(path.clone())) {
+                        Ok(true) => Some(Ok((path, anchor))),
+                        Ok(false) => None,
+                        Err(error) => Some(Err(error)),
+                    }
+                }
                 Err(e) if matches!(&resolved, Ok(Target::Local { path, .. }) if self.link_roots.covers(path)) => {
                     Some(Err(e))
                 }
@@ -190,7 +286,7 @@ impl Validator {
             };
             match trusted {
                 Some(Ok((path, anchor))) => {
-                    let strict = matches!(&resolved, Ok(Target::Local { path, .. }) if self.project.metadata(path).is_ok());
+                    let strict = matches!(&resolved, Ok(Target::Local { path, .. }) if self.probe(Probe::Metadata(path.clone())).is_ok());
                     if (!strict || self.project.is_archived(&path) || link.image)
                         && !anchor.is_empty()
                         && scope::markdown(&path)
@@ -245,7 +341,7 @@ impl Validator {
                 return None;
             }
         };
-        let metadata = match self.project.metadata(&target) {
+        let is_file = match self.probe(Probe::Metadata(target.clone())) {
             Ok(m) => m,
             Err(e) => {
                 let restricted = !route
@@ -263,7 +359,7 @@ impl Validator {
                 return None;
             }
         };
-        if route && !metadata.is_file() {
+        if route && !is_file {
             self.issue(
                 true,
                 "invalid_route",
@@ -469,8 +565,167 @@ impl Validator {
         self.active.remove(path);
     }
 
+    fn context(&self) -> ValidationContext {
+        let paths = |paths: &[PathBuf]| {
+            let mut paths: Vec<_> = paths.iter().map(|p| scope::display(p)).collect();
+            paths.sort();
+            paths.dedup();
+            paths
+        };
+        ValidationContext {
+            hub: scope::display(&self.hub),
+            scopes: paths(&self.project.scopes),
+            excludes: paths(self.project.exclusions()),
+            link_roots: self.link_roots.labels(),
+            allow_legacy: self.allow_legacy,
+            index_chars: self.limits.index_chars,
+            index_entries: self.limits.index_entries,
+            doc_chars: self.limits.doc_chars,
+        }
+    }
+
     pub fn run(mut self) -> Report {
+        let context = self.context();
         let inventory = self.project.inventory(true);
+        let max = self.limits.max_issues;
+        let disk = if self.mode == Mode::Force {
+            Ok(None)
+        } else {
+            Disk::open(&self.project)
+        };
+        let mut fallback = disk.is_err();
+        let disk = disk.ok().flatten();
+        let cache_enabled = self.mode != Mode::Force && (disk.is_some() || self.memory.is_some());
+        let (key, signature) = if cache_enabled && inventory.problems.is_empty() {
+            (
+                validation_cache::key(
+                    &self.project,
+                    &(
+                        &context,
+                        &self.hub,
+                        &self.project.scopes,
+                        self.project.exclusions(),
+                    ),
+                ),
+                validation_cache::inventory(&self.project, &inventory),
+            )
+        } else {
+            (None, None)
+        };
+        self.capture = !fallback && key.is_some() && signature.is_some();
+        fallback |= cache_enabled && !self.capture;
+        if self.capture {
+            let key = key.as_deref().expect("validated cache key");
+            self.previous = self.memory.as_ref().and_then(|m| m.get(key));
+            if self.previous.is_none() {
+                if let Some(disk) = &disk {
+                    match disk.load(key) {
+                        Ok(value) => self.previous = value.map(Arc::new),
+                        Err(_) => fallback = true,
+                    }
+                }
+            }
+            if let Some(snapshot) = &self.previous {
+                if snapshot.matches(
+                    &self.project,
+                    &self.link_roots,
+                    signature.expect("validated inventory"),
+                ) && self.stable_inputs(snapshot)
+                {
+                    if let Some(memory) = &self.memory {
+                        memory.put(Arc::clone(snapshot));
+                    }
+                    let mut report = snapshot.report.clone();
+                    report.validation_cache = Some(CacheStats {
+                        mode: "reused".into(),
+                        documents_reused: snapshot.docs.len(),
+                        documents_parsed: 0,
+                    });
+                    return report.limit(max);
+                }
+            }
+        }
+        let report = self.evaluate(inventory, context);
+        let reused = self.documents_reused;
+        let parsed = self.documents_parsed;
+        let show_status = self.capture || fallback || self.mode != Mode::Auto;
+        if self.capture && !self.read_failed {
+            let snapshot = Snapshot {
+                key: key.expect("validated cache key"),
+                inventory: signature.expect("validated inventory"),
+                docs: std::mem::take(&mut self.parsed)
+                    .into_iter()
+                    .map(|(p, (hash, doc))| {
+                        (
+                            p,
+                            Parsed {
+                                hash,
+                                doc: doc.as_ref().clone(),
+                            },
+                        )
+                    })
+                    .collect(),
+                probes: std::mem::take(&mut self.probes).into_iter().collect(),
+                optional_warnings: std::mem::take(&mut self.optional_warnings),
+                report,
+            };
+            if self.stable_inputs(&snapshot) {
+                if let Some(disk) = disk {
+                    fallback |= disk.save(&snapshot).is_err();
+                }
+                if let Some(memory) = &self.memory {
+                    let report = snapshot.report.clone();
+                    memory.put(Arc::new(snapshot));
+                    return report.finish(max, show_status, fallback, self.mode, reused, parsed);
+                }
+                return snapshot.report.finish(
+                    max,
+                    show_status,
+                    fallback,
+                    self.mode,
+                    reused,
+                    parsed,
+                );
+            }
+            // The validation input changed while it was being read. Retry without a cache.
+            let project = Project::new(
+                &self.project.root,
+                &self.project.scopes,
+                self.project.exclusions(),
+            )
+            .unwrap_or(self.project);
+            let mut retry = Self::new(project, self.hub, self.limits, self.allow_legacy)
+                .with_link_roots(self.link_roots)
+                .with_mode(Mode::Force)
+                .run();
+            if let Some(status) = retry.validation_cache.as_mut() {
+                status.mode = "fallback".into();
+            }
+            return retry;
+        }
+        report.finish(
+            max,
+            show_status,
+            fallback || (self.capture && self.read_failed),
+            self.mode,
+            reused,
+            parsed,
+        )
+    }
+
+    fn stable_inputs(&self, snapshot: &Snapshot) -> bool {
+        let Ok(project) = Project::new(
+            &self.project.root,
+            &self.project.scopes,
+            self.project.exclusions(),
+        ) else {
+            return false;
+        };
+        validation_cache::inventory(&project, &project.inventory(true))
+            .is_some_and(|signature| snapshot.matches(&project, &self.link_roots, signature))
+    }
+
+    fn evaluate(&mut self, inventory: scope::Inventory, context: ValidationContext) -> Report {
         self.archived_in_place = inventory.archived_paths.len();
         self.coverage = inventory.paths;
         for problem in inventory.problems {
@@ -533,7 +788,12 @@ impl Validator {
             .map(|(p, d)| (p.clone(), Arc::clone(d)))
             .collect();
         for (path, doc) in docs {
-            for warning in crate::metadata::warnings(&self.project, &doc.metadata) {
+            let warnings = crate::metadata::warnings(&self.project, &doc.metadata);
+            if self.capture {
+                self.optional_warnings
+                    .insert(path.clone(), warnings.clone());
+            }
+            for warning in warnings {
                 self.issue(false, "optional_metadata", &path, None, warning);
             }
             if let Some(value) = doc.metadata.get("id") {
@@ -593,12 +853,11 @@ impl Validator {
         // Check discovery without requiring either root README or AGENTS to exist.
         for name in ["AGENTS.md", "README.md"] {
             let path = Path::new(name);
-            if path == hub || !self.project.root.join(path).exists() {
+            if path == hub || self.probe(Probe::Exists(path.to_owned())) != Ok(true) {
                 continue;
             }
-            match self.project.read(path) {
-                Ok(text) => {
-                    let doc = markdown::parse(&text);
+            match self.read_parsed(path) {
+                Ok(doc) => {
                     let points_to_hub = doc.links.iter().any(|link| {
                         matches!(markdown::resolve(path, &link.target), Ok(Target::Local { path, .. }) if path == hub)
                     });
@@ -624,41 +883,8 @@ impl Validator {
         }
         let error_counts = counts(&self.errors);
         let warning_counts = counts(&self.warnings);
-        let mut scopes: Vec<_> = self
-            .project
-            .scopes
-            .iter()
-            .map(|p| scope::display(p))
-            .collect();
-        scopes.sort();
-        scopes.dedup();
-        let mut excludes: Vec<_> = self
-            .project
-            .exclusions()
-            .iter()
-            .map(|p| scope::display(p))
-            .collect();
-        excludes.sort();
-        excludes.dedup();
-        let context = ValidationContext {
-            hub: scope::display(&self.hub),
-            scopes,
-            excludes,
-            link_roots: self.link_roots.labels(),
-            allow_legacy: self.allow_legacy,
-            index_chars: self.limits.index_chars,
-            index_entries: self.limits.index_entries,
-            doc_chars: self.limits.doc_chars,
-        };
         let error_count = self.errors.len();
         let warning_count = self.warnings.len();
-        let max = self.limits.max_issues;
-        let errors: Vec<_> = self.errors.into_iter().take(max).collect();
-        let warnings: Vec<_> = self
-            .warnings
-            .into_iter()
-            .take(max.saturating_sub(errors.len()))
-            .collect();
         Report {
             diagnostic_schema: 1,
             context,
@@ -668,9 +894,9 @@ impl Validator {
             ok: error_count == 0,
             error_count,
             warning_count,
-            truncated: errors.len() + warnings.len() < error_count + warning_count,
-            errors,
-            warnings,
+            truncated: false,
+            errors: std::mem::take(&mut self.errors).into_iter().collect(),
+            warnings: std::mem::take(&mut self.warnings).into_iter().collect(),
             metrics: Metrics {
                 documents_in_scope: self.coverage.len(),
                 indexes: self.indexes.len(),
@@ -678,6 +904,46 @@ impl Validator {
                 markdown_read: self.documents.len(),
                 archived_in_place: self.archived_in_place,
             },
+            validation_cache: None,
         }
+    }
+}
+
+impl Report {
+    fn limit(mut self, max: usize) -> Self {
+        self.errors.truncate(max);
+        self.warnings
+            .truncate(max.saturating_sub(self.errors.len()));
+        self.truncated =
+            self.errors.len() + self.warnings.len() < self.error_count + self.warning_count;
+        self
+    }
+
+    fn finish(
+        mut self,
+        max: usize,
+        show: bool,
+        fallback: bool,
+        mode: Mode,
+        reused: usize,
+        parsed: usize,
+    ) -> Self {
+        if show {
+            self.validation_cache = Some(CacheStats {
+                mode: if fallback || (mode == Mode::Changed && reused == 0) {
+                    "fallback"
+                } else if mode == Mode::Force {
+                    "forced"
+                } else if reused != 0 {
+                    "incremental"
+                } else {
+                    "full"
+                }
+                .into(),
+                documents_reused: reused,
+                documents_parsed: parsed,
+            });
+        }
+        self.limit(max)
     }
 }

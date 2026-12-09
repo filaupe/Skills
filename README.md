@@ -22,6 +22,8 @@ Marketplace de plugins e skills para agentes de IA no Codex.
 ## Novidades da 0.8.0-beta.1
 
 - Adoção incremental com `setup-status`: encerra quando o projeto já está atualizado.
+- Integrações por projeto para Claude Code e Antigravity: consulte [integrações](plugins/doc-atlas/references/integracoes.md). O status do cliente não comprova instalação ou conexão.
+- `validate --force` executa validação integral; `validate --changed` tenta reaproveitar análise anterior e informa fallback. O cache persistente de validação exige `DOCATLAS_VALIDATION_CACHE_DIR` privado e fora do projeto; sem ele, não há compartilhamento persistente entre processos.
 - Protocolo v6 de recuperação de código/documentação e persistência incremental do índice de símbolos.
 - Instalação assistida de CLI/PATH/MCP com consentimento explícito, sem sobrescrever configurações personalizadas.
 - `docatlas gain` e `docatlas stats`: métricas locais em SQLite, filtros por projeto/período e análise opcional de logs Codex.
