@@ -2,7 +2,7 @@
 
 - Windows agent-usage imports resolve the database and SQLite sidecars through the verified private directory, so conventional paths support reimport and comparison without weakening link or ACL checks.
 
-- Unicode normalization and segmentation for multilingual lexical retrieval while retaining original evidence and exact identifiers.
+- Unicode normalization and segmentation for multilingual lexical retrieval while retaining original evidence and exact identifiers. Explicit Portuguese technical spelling variants preserve accentless queries without general accent folding.
 - Per-project consent for persistent document/code indexes. Directory flags and environment variables select storage but no longer authorize it. Separate diagnostic-cache opt-in remains unchanged.
 - Read-only CLI/MCP `setup-status.index_cache` reports `enabled`, `mode`, `reason`, and `cache_dir` without creating consent configuration or altering authorization.
 - Short write locks, consistent generations, and query-scoped reader leases allow concurrent sessions; idle MCP sessions do not block revocation or clearing. Documentation index format is 5; symbol snapshot format is 3 with SHA-256 verification.

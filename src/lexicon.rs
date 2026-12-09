@@ -174,6 +174,11 @@ const NOISE: &[&str] = &[
 // Explicit legacy spellings of technical PT terms, not general accent removal.
 // In particular, year/ano/año and cote/côte/côté remain distinct evidence.
 const ORTHOGRAPHY: &[(&str, &str)] = &[
+    ("apos", "após"),
+    ("revisao", "revisão"),
+    ("revisoes", "revisões"),
+    ("renderizacao", "renderização"),
+    ("renderizacoes", "renderizações"),
     ("autenticacao", "autenticação"),
     ("autorizacao", "autorização"),
     ("permissao", "permissão"),

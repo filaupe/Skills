@@ -453,3 +453,44 @@ fn heading_selection_preserves_meaningful_marks() {
         "a different accent is not evidence"
     );
 }
+
+#[test]
+fn unaccented_technical_portuguese_preserves_evidence() {
+    let project = tempfile::tempdir().unwrap();
+    let docs = project.path().join("docs");
+    fs::create_dir(&docs).unwrap();
+    fs::write(
+        docs.join("graphics.md"),
+        "# Geometry\nRevis\u{e3}o da malha ap\u{f3}s renderiza\u{e7}\u{e3}o. MESH-742\n",
+    )
+    .unwrap();
+    fs::write(
+        docs.join("year.md"),
+        "# Calendar\nAno fiscal OTHER-MEANING\n",
+    )
+    .unwrap();
+
+    for mode in [&["find", "--indexed"][..], &["find"][..]] {
+        let mut args = mode.to_vec();
+        args.extend(["--query", "revisao apos renderizacao", "--limit", "1"]);
+        let result = run(project.path(), &args);
+        let group = &result["groups"][0];
+        assert_eq!(group["match_status"], "complete", "{mode:?}: {result}");
+        assert!(group["hits"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("MESH-742"));
+        let mut args = mode.to_vec();
+        args.extend(["--query", "A\u{f1}o fiscal", "--limit", "1"]);
+        let result = run(project.path(), &args);
+        assert_ne!(result["groups"][0]["match_status"], "complete");
+    }
+    let result = run(
+        project.path(),
+        &["context", "--query", "revisao apos renderizacao"],
+    );
+    assert!(
+        result["text"].as_str().unwrap().contains("MESH-742"),
+        "{result}"
+    );
+}
