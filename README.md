@@ -4,7 +4,11 @@ Plugin and skill marketplace for AI agents, with Codex, Claude Code and Antigrav
 
 | Plugin | Version | Description |
 | --- | --- | --- |
-| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.8.0-beta.7 (pre-release) | Documentation adoption, migration, and local project intelligence. |
+| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.8.0-beta.8 (pre-release) | Documentation adoption, migration, and local project intelligence. |
+
+## What's new in 0.8.0-beta.8
+
+- Windows index-cache directories use explicit account-bound private permissions. Cache status checks the shared maintenance marker, reports access failures separately from privacy verification failures, and refuses redirected stores before clearing. Existing consent and index formats are unchanged.
 
 ## What's new in 0.8.0-beta.7
 
@@ -83,14 +87,14 @@ Run the installed package script once, adjusting its version, and repeat after u
 
 ```powershell
 $homeCodex = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
-$plugin = Join-Path $homeCodex 'plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.7'
+$plugin = Join-Path $homeCodex 'plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.8'
 & (Join-Path $plugin 'scripts/register-mcp.ps1')
 ```
 
 Linux/macOS:
 
 ```sh
-sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.7/scripts/register-mcp.sh"
+sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.8/scripts/register-mcp.sh"
 ```
 
 Registration is independent of skill installation. Do not set cwd to the plugin directory. Open a new session in the project. No hooks or global AGENTS changes are made. Use `codex mcp remove docatlas` to remove the server. See [MCP](plugins/doc-atlas/references/mcp.md) and the [optional compact profile](plugins/doc-atlas/references/activation.md).

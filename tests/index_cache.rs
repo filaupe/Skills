@@ -463,6 +463,136 @@ fn cache_refuses_symlinks_and_world_writable_files() {
 
 #[cfg(windows)]
 #[test]
+fn windows_cache_grants_the_user_direct_access_to_directories_and_files() {
+    let f = Fixture::new();
+    f.enable();
+    assert_eq!(f.find()["index"]["persistent"], true);
+    let result = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(r#"
+            $ErrorActionPreference = 'Stop'
+            $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            foreach ($path in @($env:TEST_STORE, $env:TEST_POLICY)) {
+                $items = @(Get-Item -LiteralPath $path) + @(Get-ChildItem -LiteralPath $path -Force -Recurse)
+                foreach ($item in $items) {
+                    # Index segment paths may exceed Windows PowerShell's MAX_PATH.
+                    $longPath = '\\?\' + $item.FullName
+                    $acl = if ($item.PSIsContainer) {
+                        [IO.Directory]::GetAccessControl($longPath)
+                    } else {
+                        [IO.File]::GetAccessControl($longPath)
+                    }
+                    $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+                    $user = @($rules | Where-Object {
+                        $_.IdentityReference -eq $sid -and $_.AccessControlType -eq 'Allow' -and
+                        $_.FileSystemRights -eq 'FullControl'
+                    })
+                    if ($user.Count -ne 1) { throw 'Missing explicit account SID in private cache ACL' }
+                    if ($item.PSIsContainer -and (!$acl.AreAccessRulesProtected -or
+                        $acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid)) {
+                        throw 'Invalid private cache owner or inheritance'
+                    }
+                }
+            }
+        "#)
+        .env("TEST_STORE", f.cache.to_string_lossy().trim_start_matches(r"\\?\"))
+        .env("TEST_POLICY", f.policy.to_string_lossy().trim_start_matches(r"\\?\"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(f.find()["index"]["restored"], 1);
+}
+
+#[test]
+fn status_and_queries_reject_an_unsafe_maintenance_marker() {
+    let f = Fixture::new();
+    f.enable();
+    f.find();
+    let marker = f.cache.join("docatlas-index-v1/maintenance.lock");
+    fs::remove_file(&marker).unwrap();
+    fs::create_dir(&marker).unwrap();
+    assert_eq!(f.find()["index"]["persistent"], false);
+    let status = data(f.run(&["setup-status"]));
+    assert_eq!(status["index_cache"]["mode"], "memory", "{status}");
+    assert!(status["index_cache"]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("maintenance"));
+    assert!(marker.is_dir());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_project_cache_access_failure_is_distinct_from_an_unsafe_acl() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = Fixture::new();
+    f.enable();
+    f.find();
+    let marker = files(&f.cache, "last-used").pop().unwrap();
+    let project_dir = marker.parent().unwrap();
+    // Refuse concurrent opens without changing ACLs or requiring elevation.
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
+        .open(project_dir)
+        .unwrap();
+    let report = f.find();
+    assert_eq!(report["index"]["persistent"], false);
+    let reason = report["index"]["cache_note"].as_str().unwrap();
+    assert!(
+        reason.contains("project cache: cannot open cache directory:"),
+        "{reason}"
+    );
+    assert!(!reason.contains("private permissions"));
+    drop(held);
+    assert_eq!(f.find()["index"]["restored"], 1);
+    let exposed = Command::new("icacls")
+        .arg(project_dir)
+        .args(["/grant", "*S-1-1-0:(R)"])
+        .output()
+        .unwrap();
+    assert!(exposed.status.success());
+    let report = f.find();
+    assert_eq!(report["index"]["persistent"], false);
+    let reason = report["index"]["cache_note"].as_str().unwrap();
+    assert!(reason.contains("private permissions"), "{reason}");
+}
+
+#[cfg(any(windows, unix))]
+#[test]
+fn redirected_store_is_not_inspected_or_cleared() {
+    let f = Fixture::new();
+    f.enable();
+    f.find();
+    let store = f.cache.join("docatlas-index-v1");
+    let outside = f._temp.path().join("moved-store");
+    fs::rename(&store, &outside).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &store).unwrap();
+    #[cfg(windows)]
+    assert!(Command::new("cmd.exe")
+        .args(["/C", "mklink", "/J"])
+        .arg(store.to_string_lossy().trim_start_matches(r"\\?\"))
+        .arg(outside.to_string_lossy().trim_start_matches(r"\\?\"))
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(!f.run(&["cache", "status"]).status.success());
+    assert!(!f
+        .run(&["cache", "clear", "--project", "--yes"])
+        .status
+        .success());
+    assert_eq!(files(&outside, "snapshot.json").len(), 1);
+}
+
+#[cfg(windows)]
+#[test]
 fn cache_refuses_junctions_and_acl_exposure() {
     let f = Fixture::new();
     let outside = f._temp.path().join("junction-target");
