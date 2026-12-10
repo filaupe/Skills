@@ -1,3 +1,9 @@
+# DocAtlas 0.8.0-beta.8
+
+- Create new Windows index-cache and consent directories with an explicit current-user SID, private inheritable ACLs, and explicit user ownership rather than relying on OWNER RIGHTS. No automatic permission changes to existing directories.
+- Distinguish directory-open failures from failed privacy verification and identify the affected project-cache layer. Read-only status checks the shared maintenance marker before reporting persistent mode. Clear refuses redirected or unsafe cache stores.
+- Add regression tests for private ACL inheritance, inaccessible directories, unsafe maintenance markers, and redirected stores. Existing consent bindings, index formats, and project contents remain unchanged.
+
 # DocAtlas 0.8.0-beta.7
 
 - Automatically verify ordinary links to plain files in a fixed set of conventional project-root skill directories. The check is metadata-only, does not grant content access or create consent, and respects exclusions, sensitive paths, traversal, symlinks/reparse points, and catalog restrictions. Other link roots retain the existing explicit policy.

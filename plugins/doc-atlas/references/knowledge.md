@@ -1,4 +1,4 @@
-# Documentation index and graph (0.8.0-beta.7)
+# Documentation index and graph (0.8.0-beta.8)
 
 The indexed engine uses Tantivy/BM25 over Markdown section fragments, with weights for titles, paths, metadata, and catalog routes. Search remains lexical: it uses no embeddings, external services, or automatic inference about code.
 

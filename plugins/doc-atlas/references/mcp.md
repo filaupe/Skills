@@ -1,4 +1,4 @@
-# DocAtlas MCP (0.8.0-beta.7)
+# DocAtlas MCP (0.8.0-beta.8)
 
 Local STDIO server in Rust/RMCP. It does not access the network, write project files, execute commands found in documents, or install runtimes. The skill performs authorized adoption and documentation changes; MCP queries do not perform setup.
 

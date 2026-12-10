@@ -181,7 +181,8 @@ pub(crate) fn private_directory(path: &Path, create: bool) -> Result<(), String>
             private_directory(parent, true)?;
         }
         #[cfg(windows)]
-        crate::mcp_link_policy::windows::create_private_directory(path)?;
+        crate::mcp_link_policy::windows::create_private_cache_directory(path)
+            .map_err(|_| "cannot create private cache directory")?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
@@ -201,8 +202,7 @@ pub(crate) fn private_directory(path: &Path, create: bool) -> Result<(), String>
         return Err("cache directory must be private".into());
     }
     #[cfg(windows)]
-    crate::mcp_link_policy::windows::open_directory(path)
-        .map_err(|_| "cache directory must be private")?;
+    crate::mcp_link_policy::windows::check_cache_directory(path)?;
     Ok(())
 }
 
@@ -368,7 +368,7 @@ pub(crate) fn authorized(
     }
     let directory = project_directory(&base, &project_key);
     private_directory(&base.join(STORE), true)?;
-    private_directory(&directory, true)?;
+    private_directory(&directory, true).map_err(|e| format!("project cache: {e}"))?;
     // A writable private marker works on Windows too; read-only directory
     // handles cannot update FILE_WRITE_ATTRIBUTES there.
     let activity = directory.join("last-used");
@@ -446,13 +446,22 @@ fn maintenance_limit(name: &str, fallback: u64, maximum: u64) -> Result<u64, Str
     }
 }
 
+// The shared marker is outside the project inventory. Check the same file
+// for both status and use, without creating it during an inspection.
+fn maintenance_marker(store: &Path) -> Result<(PathBuf, bool), String> {
+    let path = store.join("maintenance.lock");
+    let present = exists(&path).map_err(|e| format!("cache maintenance marker: {e}"))?;
+    if present {
+        check_file(&path).map_err(|e| format!("cache maintenance marker: {e}"))?;
+    }
+    Ok((path, present))
+}
+
 fn maintain(config: &Path, base: &Path) -> Result<(), String> {
     let days = maintenance_limit("DOCATLAS_CACHE_MAX_AGE_DAYS", DEFAULT_MAX_AGE_DAYS, 36_500)?;
     let bytes = maintenance_limit("DOCATLAS_CACHE_MAX_BYTES", DEFAULT_MAX_BYTES, u64::MAX)?;
-    let path = base.join(STORE).join("maintenance.lock");
-    let present = exists(&path)?;
+    let (path, present) = maintenance_marker(&base.join(STORE))?;
     if present && directory_age(&path).is_some_and(|age| age.as_secs() < 86_400) {
-        check_file(&path)?;
         return Ok(());
     }
     let Ok(file) = lock_file(&path, true, true) else {
@@ -610,6 +619,11 @@ pub(crate) fn run(selection: Selection, command: Command) -> Result<Value, Strin
             if consent.base != base {
                 return Err("cache override does not match saved project directory".into());
             }
+            let store = base.join(STORE);
+            if !exists(&store)? {
+                return Ok(json!({"cleared": false}));
+            }
+            private_directory(&store, false)?;
             let directory = project_directory(&base, &project_key);
             let present = exists(&directory)?;
             if present {
@@ -624,9 +638,16 @@ pub(crate) fn run(selection: Selection, command: Command) -> Result<Value, Strin
             };
             let base = location(requested.as_deref().unwrap_or(&consent.base), &project.root)?;
             let matched = base == consent.base;
+            let store = consent.base.join(STORE);
+            if exists(&store)? {
+                private_directory(&store, false)?;
+                if consent.enabled && matched {
+                    maintenance_marker(&store)?;
+                }
+            }
             let directory = project_directory(&consent.base, &project_key);
             let (bytes, scopes) = if exists(&directory)? {
-                inventory(&directory)?
+                inventory(&directory).map_err(|e| format!("project cache: {e}"))?
             } else {
                 (0, 0)
             };
