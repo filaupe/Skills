@@ -1,2 +1,2 @@
-source_commit=9d9e5a56b9c1d4e1fab8f6cfde69d3b7c5c87efe
-version=0.8.0-beta.1
+source_commit=e4de11b79b036dee7d681155061d535de7969766
+version=0.8.0-beta.8
