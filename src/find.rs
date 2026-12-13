@@ -327,6 +327,36 @@ pub struct Evidence {
     pub relation_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub match_note: Option<String>,
+    #[serde(skip)]
+    pub alias_only: bool,
+}
+
+impl Evidence {
+    pub(crate) fn qualify(
+        &mut self,
+        query: &str,
+        missing: &[&str],
+        ambiguous: bool,
+        vocabulary: bool,
+    ) {
+        self.alias_only = !missing.is_empty()
+            && self
+                .metadata_hint
+                .as_deref()
+                .and_then(|hint| hint.strip_prefix("aliases: "))
+                .is_some_and(|alias| {
+                    !alias.ends_with(" [clipped]")
+                        && alias
+                            .nfc()
+                            .flat_map(char::to_lowercase)
+                            .eq(query.trim().nfc().flat_map(char::to_lowercase))
+                });
+        self.match_note = if self.alias_only {
+            Some("exact declared alias; verify the contract in the excerpt".into())
+        } else {
+            evidence_note(missing, ambiguous, vocabulary)
+        };
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -341,6 +371,7 @@ pub struct Group {
 #[serde(rename_all = "snake_case")]
 pub enum MatchStatus {
     Complete,
+    ExactAlias,
     Partial,
     Ambiguous,
     Absent,
@@ -350,6 +381,7 @@ impl MatchStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Complete => "complete",
+            Self::ExactAlias => "exact_alias",
             Self::Partial => "partial",
             Self::Ambiguous => "ambiguous",
             Self::Absent => "absent",
@@ -364,6 +396,7 @@ impl MatchStatus {
         match hits.first() {
             None => Self::Absent,
             Some(_) if ambiguous => Self::Ambiguous,
+            Some(hit) if hit.alias_only => Self::ExactAlias,
             Some(hit)
                 if hit
                     .match_note
@@ -508,6 +541,7 @@ fn evidence(
         metadata_hint: candidate.metadata_hint.clone(),
         relation_hint: None,
         match_note: None,
+        alias_only: false,
     })
 }
 
@@ -656,7 +690,9 @@ pub fn find(
                 }
                 // A document's own identity or declared alias outranks a
                 // reference to another document, which is only a relation hint.
-                let rank = if *field == "depends_on" {
+                let rank = if *field == "aliases" && canonical(value) == q.phrase {
+                    score + 60
+                } else if *field == "depends_on" {
                     score.saturating_sub(20).max(1)
                 } else {
                     score + 45
@@ -724,7 +760,7 @@ pub fn find(
                                 .map(String::as_str),
                         )
                         .collect();
-                    hit.match_note = evidence_note(&missing, ambiguous, false);
+                    hit.qualify(query, &missing, ambiguous, false);
                     hits.push(hit);
                 }
                 Err(e) => problems.push(e),

@@ -1008,7 +1008,7 @@ impl SymbolIndex {
                 jobs.into_par_iter()
                     .map(|(p, old)| {
                         let existed = old.is_some();
-                        let w = process(project, p, old, names, &queries, keep, &budget);
+                        let w = process(project, p, old, names, queries, keep, &budget);
                         (p, existed, w)
                     })
                     .collect()

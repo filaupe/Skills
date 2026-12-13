@@ -23,10 +23,39 @@ pub fn decompose(request: String) -> Vec<String> {
         .take(9)
         .collect();
     if (2..=8).contains(&questions.len()) {
-        questions.into_iter().map(str::to_owned).collect()
-    } else {
-        vec![request]
+        return questions.into_iter().map(str::to_owned).collect();
     }
+    // Keep a separately asked contract question when the other clause routes to code.
+    if let [question] = questions.as_slice() {
+        if !excludes_docs(question) {
+            for joiner in [" e ", " and "] {
+                for (at, _) in question.match_indices(joiner) {
+                    let left = question[..at].trim();
+                    let right = question[at + joiner.len()..].trim();
+                    if !matches!(
+                        find::normalize(right).split_whitespace().next(),
+                        Some(
+                            "where" | "what" | "how" | "which" | "onde" | "qual" | "quais" | "como"
+                        )
+                    ) {
+                        continue;
+                    }
+                    let contract = |s: &str| {
+                        find::normalize(s)
+                            .split_whitespace()
+                            .any(|word| matches!(word, "contrato" | "contract"))
+                    };
+                    let source = |s: &str| {
+                        matches!(infer(s), Ok(Some(Intent::Symbols(_) | Intent::Files(_))))
+                    };
+                    if (contract(left) && source(right)) || (contract(right) && source(left)) {
+                        return vec![left.to_owned(), right.to_owned()];
+                    }
+                }
+            }
+        }
+    }
+    vec![request]
 }
 
 fn tokens(text: &str) -> impl Iterator<Item = &str> {
@@ -233,6 +262,13 @@ pub fn infer(text: &str) -> Result<Option<Intent>, String> {
         "simbolo",
         "simbolos",
         "defined",
+        "implemented",
+        "implements",
+        "implementado",
+        "implementada",
+        "implementados",
+        "implementadas",
+        "implementa",
         "definida",
         "definido",
         "implementation",

@@ -97,7 +97,9 @@ pub fn section(result: &retrieve::Section) {
     );
     metric_println!("{}", safe(&result.text));
     if result.truncated {
-        if let Some(next) = result.next_line {
+        if let (Some(next), Some(column)) = (result.next_line, result.next_column) {
+            metric_println!("[excerpt limited; next line {next}, column {column}]");
+        } else if let Some(next) = result.next_line {
             metric_println!("[excerpt limited; next line {next}]");
         } else {
             metric_println!("[excerpt limited]");

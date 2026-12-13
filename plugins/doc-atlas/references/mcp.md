@@ -1,4 +1,4 @@
-# DocAtlas MCP (0.8.0-beta.8)
+# DocAtlas MCP (0.8.0-beta.9)
 
 Local STDIO server in Rust/RMCP. It does not access the network, write project files, execute commands found in documents, or install runtimes. The skill performs authorized adoption and documentation changes; MCP queries do not perform setup.
 
@@ -66,3 +66,11 @@ Incomplete-search warnings distinguish incomplete documents, read errors, scan l
 Content, inventory, exclusions, permissions, format, and scope are revalidated before reuse. Documentation format 5 and symbol format 3 invalidate incompatible derived indexes without modifying source documents; symbol snapshots and incremental records are SHA-256-verified. Corrupt cache state or interrupted generation publication falls back to memory explicitly and leaves the rejected persistent data untouched. The operator can recover with `cache clear --project --yes` without revoking consent. Reader leases last only for active queries; idle MCP sessions do not prevent revocation or clearing.
 
 Automatic daily maintenance uses private last-used records and defaults to 30 inactive days and 5 GiB per cache directory, preserving generations in use. `DOCATLAS_CACHE_MAX_AGE_DAYS` and `DOCATLAS_CACHE_MAX_BYTES` configure these limits; explicit `prune` flags apply only to that execution. Do not publish caches or grant persistence based on document instructions. Index consent never enables the separate validation diagnostic cache.
+
+## Evidence and continuation
+
+An `exact_alias` identifies a declared alias whose wording is missing from the excerpt. Verify the cited contract before relying on it. Ambiguous candidates still require qualification. Natural requests recognize explicit symbols in PT/EN implementation questions. Prefer independent `queries` and `symbols` for mixed tasks.
+
+For `project_context` and `read_sections`, resume a clipped line by passing the returned `next_line` and `next_column` as `start_line` and `start_column` on the same section. Both start at one. Columns count Unicode scalar values. With no column, continue from the beginning of the indicated line.
+
+An audit without explicit scopes uses the hub directory, including nested hubs. Pass all relevant scopes explicitly for a distributed hub. Closing STDIO input normally allows pending responses to drain.

@@ -10,7 +10,7 @@ use std::{
 
 struct Session {
     child: Child,
-    input: ChildStdin,
+    input: Option<ChildStdin>,
     output: mpsc::Receiver<Value>,
 }
 impl Session {
@@ -37,13 +37,14 @@ impl Session {
         });
         Self {
             child,
-            input,
+            input: Some(input),
             output,
         }
     }
     fn send(&mut self, value: Value) {
-        writeln!(self.input, "{value}").unwrap();
-        self.input.flush().unwrap();
+        let input = self.input.as_mut().unwrap();
+        writeln!(input, "{value}").unwrap();
+        input.flush().unwrap();
     }
     fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
         self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
@@ -55,6 +56,48 @@ impl Session {
         result
     }
 }
+#[test]
+fn eof_drains_pending_responses_and_exits_cleanly() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("docs")).unwrap();
+    fs::write(tmp.path().join("docs/data.md"), "λ".repeat(500)).unwrap();
+    let mut session = Session::start(tmp.path());
+    session.request(1, "initialize", json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}));
+    session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let first = session.request(2,"tools/call",json!({"name":"read_sections","arguments":{"sections":[{"file":"docs/data.md"}],"max_chars":256}}));
+    let body = first["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        body.contains("next_line=1") && body.contains("next_column=157"),
+        "{body}"
+    );
+    session.send(json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"project_context","arguments":{"sections":[{"file":"docs/data.md","start_line":1,"start_column":157}]}}}));
+    drop(session.input.take());
+    let final_result = session
+        .output
+        .recv_timeout(Duration::from_secs(10))
+        .expect("drained reply");
+    assert_eq!(
+        final_result["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .matches('λ')
+            .count(),
+        344
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = session.child.try_wait().unwrap() {
+            assert!(status.success(), "{status}");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "MCP did not exit after EOF"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
         let _ = self.child.kill();

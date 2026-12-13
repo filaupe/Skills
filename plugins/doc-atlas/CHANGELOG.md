@@ -1,3 +1,11 @@
+# DocAtlas 0.8.0-beta.9
+
+- Drain in-flight MCP responses on normal STDIO closure. Align the default audit scope with the hub directory.
+- Check the managed guide, README and hub with `guide-status` during independent integration. Preserve separate documentation validation for migration.
+- Recognize common PT/EN implementation questions, separate mixed contract questions, and distinguish exact aliases from excerpt matches.
+- Resume clipped lines by Unicode scalar position across CLI and MCP.
+- Filter operation history by version. Report coverage, signed median, positive gain concentration, operational failures, validation findings and incomplete calls separately. Exclude empty or paginated heading results from strict gain.
+
 # DocAtlas 0.8.0-beta.8
 
 - Create new Windows index-cache and consent directories with an explicit current-user SID, private inheritable ACLs, and explicit user ownership rather than relying on OWNER RIGHTS. No automatic permission changes to existing directories.

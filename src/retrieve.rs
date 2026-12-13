@@ -132,6 +132,9 @@ pub struct Section {
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_line: Option<usize>,
+    /// One-based Unicode scalar position on next_line when that line was clipped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_column: Option<usize>,
 }
 
 pub fn section(
@@ -142,7 +145,15 @@ pub fn section(
     max_lines: usize,
     max_chars: usize,
 ) -> Result<Section, String> {
-    section_selected(project, path, anchor, None, start, max_lines, max_chars)
+    section_selected(
+        project,
+        path,
+        anchor,
+        None,
+        (start, None),
+        max_lines,
+        max_chars,
+    )
 }
 
 pub fn section_selected(
@@ -150,7 +161,7 @@ pub fn section_selected(
     path: &Path,
     anchor: Option<&str>,
     title: Option<&str>,
-    start: Option<usize>,
+    position: (Option<usize>, Option<usize>),
     max_lines: usize,
     max_chars: usize,
 ) -> Result<Section, String> {
@@ -195,18 +206,29 @@ pub fn section_selected(
     } else {
         (1, lines.len())
     };
-    let start = start.unwrap_or(first);
+    let start = position.0.unwrap_or(first);
+    let column = position.1.unwrap_or(1);
+    if column == 0 || (column > 1 && start > last) {
+        return Err("start column is outside the selected line".into());
+    }
     if start < first || (start > last && !(last == 0 && start == 1)) {
         return Err("start line is outside the selected section".into());
     }
     let mut output = String::new();
     let mut used = 0usize;
     let mut end = start.saturating_sub(1);
-    let mut clipped = false;
+    let mut next_column = None;
     let max_end = last.min(start.saturating_add(max_lines - 1));
     if start <= max_end {
         for n in start..=max_end {
-            let line = lines[n - 1];
+            let mut line = lines[n - 1];
+            if n == start && column > 1 {
+                let (byte, _) = line
+                    .char_indices()
+                    .nth(column - 1)
+                    .ok_or("start column is outside the selected line")?;
+                line = &line[byte..];
+            }
             let separator = usize::from(n > start);
             let remaining = max_chars.saturating_sub(used + separator);
             if remaining == 0 {
@@ -223,12 +245,12 @@ pub fn section_selected(
             used += value.chars().count() + separator;
             end = n;
             if partial {
-                clipped = true;
+                next_column = Some(column + value.chars().count());
                 break;
             }
         }
     }
-    let truncated = clipped || end < last;
+    let truncated = next_column.is_some() || end < last;
     Ok(Section {
         path: scope::display(path),
         start_line: start,
@@ -236,7 +258,14 @@ pub fn section_selected(
         section_end_line: last,
         text: output,
         truncated,
-        next_line: if end < last { Some(end + 1) } else { None },
+        next_line: if next_column.is_some() {
+            Some(end)
+        } else if end < last {
+            Some(end + 1)
+        } else {
+            None
+        },
+        next_column,
     })
 }
 
