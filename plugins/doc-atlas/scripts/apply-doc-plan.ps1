@@ -88,7 +88,7 @@ function GuideParts([string]$text,[string]$marker,[bool]$required){
  $end+=$close.Length;$block=$text.Substring($start,$end-$start)
  $versions=[regex]::Matches($block,'<!-- doc-atlas:guide-version: ([0-9]+) -->')
  if($versions.Count -gt 1 -or ($versions.Count -eq 1 -and [long]$versions[0].Groups[1].Value -gt 6)){throw 'Conflicting or future managed guide version'}
- if($required -and ($versions.Count -ne 1 -or $versions[0].Groups[1].Value -ne '6' -or !$block.Contains('project_context'))){throw 'Current integration guide required'}
+ if($required -and ($versions.Count -ne 1 -or $versions[0].Groups[1].Value -ne '6')){throw 'Current integration guide required'}
  return [pscustomobject]@{managed=$true;prefix=$text.Substring(0,$start);suffix=$text.Substring($end)}
 }
 function WithoutKnownLegacyGuide([string]$text){
@@ -138,14 +138,13 @@ function CheckPlan($p){
  }
 }
 function Validate([string]$root,$p){
- if($p.mode -eq 'integration'){
-  $hub=ResolveFile $root $p.index
-  if(!(Test-Path -LiteralPath $hub -PathType Leaf)){throw 'Integration requires an existing hub'}
-  $guide=ResolveFile $root (GuideName $p)
-  if(!(Test-Path -LiteralPath $guide -PathType Leaf)){throw 'Integration must install the selected client guide'}
-  $text=[IO.File]::ReadAllText($guide)
-  [void](GuideParts $text (GuideMarker $p) $true)
-  return
+ $guideName=GuideName $p
+ if($p.mode -eq 'integration' -or @($p.files | Where-Object { $_.path -ieq $guideName }).Count){
+  $raw=& $script:validator guide-status --root $root --index $p.index --client (PlanClient $p)
+  if($LASTEXITCODE -ne 0){throw 'Native integration check failed. Use a CLI with guide-status support.'}
+  $check=($raw -join [char]10)|ConvertFrom-Json
+  if($check.integration_status -ne 'current'){throw "Integration is incomplete: guide=$($check.client_guide_status), README=$($check.readme), status=$($check.integration_status)"}
+  if($p.mode -eq 'integration'){return}
  }
  $args=@('validate','--force','--root',$root,'--index',[string]$p.index,'--max-issues','10000')
  foreach($scope in @($p.scopes)){$args+=@('--scope',[string]$scope)}
@@ -308,11 +307,9 @@ if($PSBoundParameters.ContainsKey('Client')){
  $p|Add-Member -NotePropertyName client -NotePropertyValue $Client -Force
 }
 CheckPlan $p
-if($p.mode -eq 'migration'){
- if(!$Binary){$arch=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant();$Binary=Join-Path (Split-Path $PSScriptRoot -Parent) "bin/windows-$arch/docatlas.exe"}
- $script:validator=PlainPath $Binary
- if(!(Test-Path -LiteralPath $script:validator -PathType Leaf)){throw 'Validator unavailable'}
-}
+if(!$Binary){$arch=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant();$Binary=Join-Path (Split-Path $PSScriptRoot -Parent) "bin/windows-$arch/docatlas.exe"}
+$script:validator=PlainPath $Binary
+if(!(Test-Path -LiteralPath $script:validator -PathType Leaf)){throw 'Validator unavailable'}
 $pending=[Collections.Generic.List[object]]::new();$already=0
 foreach($f in @($p.files)){
  $dest=ResolveFile $root $f.path;$source=ResolveFile $staged $f.path

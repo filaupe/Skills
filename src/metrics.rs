@@ -25,6 +25,9 @@ const SCAN_LIMIT: u64 = 256;
 const DOCUMENT_LIMIT: u64 = 512;
 const GRAPH_LIMIT: u64 = 1024;
 const READ_PROBLEM: u64 = 2048;
+const ALIAS_ONLY: u64 = 4096;
+const OUTCOME_KNOWN: u64 = 8192;
+const VALIDATION_FINDINGS: u64 = 16384;
 
 const DETAIL_COLUMNS: &[(&str, &str)] = &[
     ("detail_flags", "INTEGER"),
@@ -311,6 +314,9 @@ pub fn limited(value: bool) {
 pub fn output_limited(value: bool) {
     flag(OUTPUT_LIMIT, value, true);
 }
+pub fn alias_only(value: bool) {
+    flag(ALIAS_ONLY, value, true);
+}
 pub fn partial_match(value: bool) {
     flag(PARTIAL_MATCH, value, true);
 }
@@ -333,7 +339,11 @@ pub fn artifact_bytes(n: usize) {
 pub fn refinement(value: bool) {
     update(|s| s.refined |= value);
 }
+pub fn validation_findings(found: bool) {
+    flag(VALIDATION_FINDINGS, found, false);
+}
 pub fn setup_status(value: &serde_json::Value) {
+    validation_findings(value["error_count"].as_u64().is_some_and(|count| count > 0));
     update(|s| s.unchanged_setup |= value["status"] == "up_to_date");
 }
 pub fn evidence(path: &str) {
@@ -394,6 +404,7 @@ pub fn find_result(result: &crate::find::FindResult) {
         group(g.hits.is_empty());
         for h in &g.hits {
             excerpt_limited(h.truncated);
+            alias_only(h.alias_only);
             partial_match(
                 g.match_status.needs_qualification()
                     || h.match_note
@@ -497,7 +508,7 @@ fn record(
         EXISTS(SELECT 1 FROM operations WHERE project=?2 AND operation=?4 AND fingerprint=?24 AND ts>=?25),?26,?27,?28,?29,?30,?31)",
         params![ts,project,surface,operation,env!("CARGO_PKG_VERSION"),ok,elapsed,s.response_bytes,evidence_bytes,s.evidence.len(),
         s.docs_reused,s.docs_changed,s.docs_removed,s.source_reused,s.source_changed,s.source_removed,s.ast_reused,s.ast_parsed,s.groups,s.empty_groups,s.limited,s.refined,s.unchanged_setup,fingerprint,ts.saturating_sub(86400),
-        s.detail_flags,selected_evidence_bytes,s.docs_restored,s.source_restored,s.deduplicated_items,s.artifact_bytes])
+        s.detail_flags | OUTCOME_KNOWN,selected_evidence_bytes,s.docs_restored,s.source_restored,s.deduplicated_items,s.artifact_bytes])
         .map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -515,6 +526,9 @@ pub struct StatsArgs {
     /// Rolling UTC period, in days. Omit for all history.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=36500))]
     pub days: Option<u32>,
+    /// Filter local operations by exact DocAtlas version. Agent logs are independent.
+    #[arg(long, visible_alias = "version", value_name = "VERSION")]
+    pub operation_version: Option<String>,
     /// Report comparable observed usage for this agent in a separate section.
     #[arg(long, value_enum, conflicts_with = "project")]
     pub client: Option<crate::usage::Client>,
@@ -529,6 +543,11 @@ pub struct StatsArgs {
 struct Totals {
     calls: u64,
     errors: u64,
+    classified_calls: u64,
+    operational_errors: u64,
+    validation_findings: u64,
+    incomplete_results: u64,
+    legacy_unclassified_errors: u64,
     response_bytes: u64,
     comparable_calls: u64,
     comparable_response_bytes: u64,
@@ -562,6 +581,8 @@ struct Totals {
     artifact_bytes: u64,
     #[serde(skip)]
     durations: Vec<u64>,
+    #[serde(skip)]
+    saved_bytes: Vec<i64>,
 }
 #[derive(Serialize)]
 struct Summary {
@@ -574,6 +595,9 @@ struct Summary {
     comparable_response_tokens_estimate: u64,
     context_tokens_estimate_all: u64,
     estimated_saved_tokens: i64,
+    median_saved_tokens: Option<f64>,
+    top1_positive_gain_percent: Option<f64>,
+    top5_positive_gain_percent: Option<f64>,
     estimated_reduction_percent: Option<f64>,
     docs_reuse_percent: Option<f64>,
     source_reuse_percent: Option<f64>,
@@ -590,7 +614,18 @@ fn tokens(bytes: u64) -> u64 {
 impl Totals {
     fn add(&mut self, r: &rusqlite::Row<'_>) -> rusqlite::Result<()> {
         self.calls += 1;
-        self.errors += u64::from(!r.get::<_, bool>(2)?);
+        let failed = !r.get::<_, bool>(2)?;
+        self.errors += u64::from(failed);
+        let outcome = r.get::<_, Option<u64>>(22)?.unwrap_or_default();
+        if outcome & OUTCOME_KNOWN != 0 {
+            self.classified_calls += 1;
+            self.operational_errors += u64::from(failed);
+            self.validation_findings += u64::from(outcome & VALIDATION_FINDINGS != 0);
+            self.incomplete_results +=
+                u64::from(outcome & (INCOMPLETE | OUTPUT_LIMIT | UNAVAILABLE) != 0);
+        } else {
+            self.legacy_unclassified_errors += u64::from(failed);
+        }
         self.durations.push(r.get(3)?);
         let response: u64 = r.get(4)?;
         self.response_bytes += response;
@@ -598,6 +633,7 @@ impl Totals {
             self.comparable_calls += 1;
             self.full_evidence_file_bytes += full;
             self.comparable_response_bytes += response;
+            self.saved_bytes.push(full as i64 - response as i64);
         }
         self.evidence_files += r.get::<_, u64>(6)?;
         self.docs_reused += r.get::<_, u64>(7)?;
@@ -629,6 +665,7 @@ impl Totals {
                 (DOCUMENT_LIMIT, "incomplete_document"),
                 (GRAPH_LIMIT, "graph_budget"),
                 (READ_PROBLEM, "read_problem"),
+                (ALIAS_ONLY, "alias_only"),
             ] {
                 if flags & bit != 0 {
                     *self.limit_reasons.entry(label).or_default() += 1;
@@ -667,6 +704,23 @@ impl Totals {
         let full = tokens(self.full_evidence_file_bytes);
         let response = tokens(self.comparable_response_bytes);
         let saved = full as i64 - response as i64;
+        // Retain losses for the median. Concentration uses positive contributions
+        // only, so losses never inflate a single call's share beyond 100%.
+        self.saved_bytes.sort_unstable();
+        let count = self.saved_bytes.len();
+        let median_saved_tokens = (count > 0).then(|| {
+            let left = self.saved_bytes[(count - 1) / 2] as f64;
+            let right = self.saved_bytes[count / 2] as f64;
+            (left + right) / 8.0
+        });
+        let positive = self
+            .saved_bytes
+            .iter()
+            .rev()
+            .take_while(|&&v| v > 0)
+            .map(|&v| v as u64);
+        let total_positive: u64 = positive.clone().sum();
+        let share = |k| ratio(positive.clone().take(k).sum(), total_positive);
         Summary {
             mean_ms: (n > 0)
                 .then(|| self.durations.iter().map(|&d| d as f64).sum::<f64>() / n as f64 / 1000.0),
@@ -676,6 +730,9 @@ impl Totals {
             comparable_response_tokens_estimate: response,
             context_tokens_estimate_all: tokens(self.response_bytes),
             estimated_saved_tokens: saved,
+            median_saved_tokens,
+            top1_positive_gain_percent: share(1),
+            top5_positive_gain_percent: share(5),
             estimated_reduction_percent: (full != 0).then(|| 100.0 * saved as f64 / full as f64),
             docs_reuse_percent: ratio(self.docs_reused, self.docs_reused + self.docs_changed),
             source_reuse_percent: ratio(
@@ -701,6 +758,8 @@ pub struct Report {
     scope: &'static str,
     days: Option<u32>,
     projects: usize,
+    operation_version: Option<String>,
+    by_version: BTreeMap<String, Summary>,
     total: Summary,
     by_operation: BTreeMap<String, Summary>,
     by_surface: BTreeMap<String, Summary>,
@@ -719,6 +778,7 @@ pub fn report(args: &StatsArgs) -> Result<Report, String> {
     let mut groups: BTreeMap<String, Totals> = BTreeMap::new();
     let mut surfaces: BTreeMap<String, Totals> = BTreeMap::new();
     let mut projects = BTreeSet::new();
+    let mut versions: BTreeMap<String, Totals> = BTreeMap::new();
     let path = storage_path(root.as_deref(), false)?;
     let database_present = path.is_some();
     if let Some(path) = path {
@@ -743,14 +803,22 @@ pub fn report(args: &StatsArgs) -> Result<Report, String> {
             .collect::<Vec<_>>()
             .join(",");
         let sql = format!("SELECT operation,surface,ok,elapsed_us,response_bytes,evidence_bytes,evidence_files,
-            docs_reused,docs_changed,docs_removed,source_reused,source_changed,source_removed,ast_reused,ast_parsed,groups,empty_groups,limited,refined,unchanged_setup,repeated,project,{fields}
-            FROM operations WHERE ts>=?1 AND (?2 IS NULL OR project=?2)");
+            docs_reused,docs_changed,docs_removed,source_reused,source_changed,source_removed,ast_reused,ast_parsed,groups,empty_groups,limited,refined,unchanged_setup,repeated,project,{fields},version
+            FROM operations WHERE ts>=?1 AND (?2 IS NULL OR project=?2) AND (?3 IS NULL OR version=?3)");
         let mut stmt = c.prepare(&sql).map_err(|e| e.to_string())?;
         let mut rows = stmt
-            .query(params![since, filter])
+            .query(params![since, filter, args.operation_version])
             .map_err(|e| e.to_string())?;
         while let Some(r) = rows.next().map_err(|e| e.to_string())? {
             let operation: String = r.get(0).map_err(|e| e.to_string())?;
+            let version: String = r
+                .get(22 + DETAIL_COLUMNS.len())
+                .map_err(|e| e.to_string())?;
+            versions
+                .entry(version)
+                .or_default()
+                .add(r)
+                .map_err(|e| e.to_string())?;
             projects.insert(r.get::<_, String>(21).map_err(|e| e.to_string())?);
             total.add(r).map_err(|e| e.to_string())?;
             let surface: String = r.get(1).map_err(|e| e.to_string())?;
@@ -776,9 +844,11 @@ pub fn report(args: &StatsArgs) -> Result<Report, String> {
         .map(|client| crate::usage::compare(Some(client), args.days))
         .transpose()?;
     Ok(Report { schema: 1, collection_enabled: enabled(), database_present, scope: if args.project { "project" } else { "global" }, days: args.days,
+        operation_version: args.operation_version.clone(),
+        by_version: versions.into_iter().map(|(k,v)| (k,v.summary())).collect(),
         projects: projects.len(), total: total.summary(), by_operation: groups.into_iter().map(|(k,v)| (k,v.summary())).collect(),
         by_surface: surfaces.into_iter().map(|(k,v)| (k,v.summary())).collect(), codex, actual_usage,
-        methodology: "Local measurements. Strict estimated context reduction compares full evidence files vs response (UTF-8 bytes / 4), not actual model tokens. Selected-evidence compression also includes partial retrieval and is NOT a savings estimate. Historical detail flags may be unavailable. Setup, audit and graph-only operations have no baseline. Codex log usage is separate." })
+        methodology: "Local measurements. Strict estimated context reduction compares full evidence files vs response (UTF-8 bytes / 4), not actual model tokens. Selected-evidence compression also includes partial retrieval and is NOT a savings estimate. Older errors may be unclassified. Median uses signed comparable byte differences / 4. Top shares use positive gains only. The version filter applies to operations only. Setup, audit and graph-only operations have no baseline. Codex log usage is separate." })
 }
 pub fn print(r: &Report, gain: bool) {
     let t = &r.total;
@@ -807,15 +877,22 @@ pub fn print(r: &Report, gain: bool) {
         r.days.map_or("all".into(), |v| v.to_string())
     );
     println!(
-        "Calls: {} (MCP {}, CLI {}) | errors: {}",
-        n.calls, n.mcp_calls, n.cli_calls, n.errors
+        "Operation version: {} | Calls: {} (MCP {}, CLI {})",
+        r.operation_version.as_deref().unwrap_or("all"),
+        n.calls,
+        n.mcp_calls,
+        n.cli_calls
     );
+    println!("Classified: {}/{} | operational errors: {} | validation findings: {} | incomplete results: {} | unclassified historical failures: {}",
+        n.classified_calls, n.calls, n.operational_errors, n.validation_findings, n.incomplete_results, n.legacy_unclassified_errors);
     println!(
         "Response bytes: {} (~{} context tokens)",
         n.response_bytes, t.context_tokens_estimate_all
     );
     println!("Comparable calls: {} / {}", n.comparable_calls, n.calls);
     if n.comparable_calls > 0 {
+        println!("Comparable coverage: {}% | median estimated tokens saved: {} | positive gain share (top 1 / top 5, %): {} / {}",
+            fmt(t.comparable_coverage_percent),fmt(t.median_saved_tokens),fmt(t.top1_positive_gain_percent),fmt(t.top5_positive_gain_percent));
         println!(
             "Full selected files: ~{} tokens | Responses: ~{}",
             t.full_file_tokens_estimate, t.comparable_response_tokens_estimate
@@ -870,14 +947,14 @@ pub fn print(r: &Report, gain: bool) {
     println!("\nBy operation");
     println!(
         "{:<23} {:>8} {:>8} {:>10} {:>10}",
-        "Operation", "Calls", "Errors", "P95 ms", "Gain est."
+        "Operation", "Calls", "Op.Err", "P95 ms", "Gain est."
     );
     for (op, s) in &r.by_operation {
         println!(
             "{:<23} {:>8} {:>8} {:>10} {:>10}",
             op,
             s.totals.calls,
-            s.totals.errors,
+            s.totals.operational_errors,
             fmt(s.p95_ms),
             if s.totals.comparable_calls > 0 {
                 s.estimated_saved_tokens.to_string()

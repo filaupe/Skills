@@ -4,7 +4,13 @@ Plugin and skill marketplace for AI agents, with Codex, Claude Code and Antigrav
 
 | Plugin | Version | Description |
 | --- | --- | --- |
-| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.8.0-beta.8 (pre-release) | Documentation adoption, migration, and local project intelligence. |
+| [DocAtlas](plugins/doc-atlas/skills/doc-atlas-setup/SKILL.md) | 0.8.0-beta.9 (pre-release) | Documentation adoption, migration, and local project intelligence. |
+
+## What's new in 0.8.0-beta.9
+
+DocAtlas now drains pending replies on MCP shutdown, resumes clipped lines, recognizes exact aliases and PT/EN implementation questions, and uses consistent audit scopes for nested hubs. The new `guide-status` command checks client integration independently of migration.
+
+Use `docatlas gain --operation-version 0.8.0-beta.9 --json` to isolate a version. Check comparable coverage, per-call median and concentration alongside aggregate gain. See [monitoring](plugins/doc-atlas/references/monitoring.md) and the [offline comparison](benchmarks/README.md#offline-retrieval-comparison).
 
 ## What's new in 0.8.0-beta.8
 
@@ -87,14 +93,14 @@ Run the installed package script once, adjusting its version, and repeat after u
 
 ```powershell
 $homeCodex = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
-$plugin = Join-Path $homeCodex 'plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.8'
+$plugin = Join-Path $homeCodex 'plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.9'
 & (Join-Path $plugin 'scripts/register-mcp.ps1')
 ```
 
 Linux/macOS:
 
 ```sh
-sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.8/scripts/register-mcp.sh"
+sh "${CODEX_HOME:-$HOME/.codex}/plugins/cache/filaupe-skills/doc-atlas/0.8.0-beta.9/scripts/register-mcp.sh"
 ```
 
 Registration is independent of skill installation. Do not set cwd to the plugin directory. Open a new session in the project. No hooks or global AGENTS changes are made. Use `codex mcp remove docatlas` to remove the server. See [MCP](plugins/doc-atlas/references/mcp.md) and the [optional compact profile](plugins/doc-atlas/references/activation.md).

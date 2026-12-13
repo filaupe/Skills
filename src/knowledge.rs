@@ -447,6 +447,12 @@ struct Fields {
     dependencies: Field,
 }
 
+struct EvidenceQuery<'a> {
+    text: &'a str,
+    terms: &'a [lexicon::Concept],
+    max_chars: usize,
+}
+
 struct RankedCandidate {
     coverage: (bool, usize, bool),
     score: f32,
@@ -954,15 +960,14 @@ impl Engine {
         &self,
         path: &Path,
         slot: usize,
-        max_chars: usize,
+        query: &EvidenceQuery<'_>,
         metadata_hint: Option<String>,
         index_hint: bool,
         relation_hint: Option<String>,
-        query: &str,
-        terms: &[lexicon::Concept],
     ) -> Option<find::Evidence> {
         let chunk = self.entries.get(path)?.chunks.get(slot)?;
-        let offset = Self::excerpt_start(chunk, max_chars, query, terms);
+        let max_chars = query.max_chars;
+        let offset = Self::excerpt_start(chunk, max_chars, query.text, query.terms);
         let mut result = String::new();
         let mut end = (chunk.first + offset).saturating_sub(1);
         let mut used = 0;
@@ -1000,16 +1005,15 @@ impl Engine {
             metadata_hint,
             relation_hint,
             match_note: None,
+            alias_only: false,
         })
     }
 
     fn expand(
         &self,
         seeds: &[find::Evidence],
-        query: &str,
-        terms: &[lexicon::Concept],
+        query: &EvidenceQuery<'_>,
         related: usize,
-        max_chars: usize,
     ) -> Vec<find::Evidence> {
         if related == 0 {
             return Vec::new();
@@ -1037,7 +1041,9 @@ impl Engine {
                 let Some(entry) = self.entries.get(path) else {
                     continue;
                 };
-                let Some(slot) = Self::relevant_chunk(entry, &target.anchor, query, terms) else {
+                let Some(slot) =
+                    Self::relevant_chunk(entry, &target.anchor, query.text, query.terms)
+                else {
                     continue;
                 };
                 let hint = format!(
@@ -1046,9 +1052,7 @@ impl Engine {
                     edge.kind.name(),
                     edge.to.label()
                 );
-                if let Some(hit) =
-                    self.evidence(path, slot, max_chars, None, false, Some(hint), query, terms)
-                {
+                if let Some(hit) = self.evidence(path, slot, query, None, false, Some(hint)) {
                     seen.insert(target.path.clone());
                     result.push(hit);
                     if result.len() >= related {
@@ -1210,6 +1214,11 @@ impl Engine {
                 .first()
                 .zip(ranked.get(1))
                 .is_some_and(|(first, second)| first.1.relevance(&second.1).is_eq());
+            let evidence_query = EvidenceQuery {
+                text: query,
+                terms: &terms,
+                max_chars,
+            };
             let mut hits: Vec<_> = ranked
                 .into_iter()
                 .take(limit)
@@ -1217,12 +1226,10 @@ impl Engine {
                     let mut hit = self.evidence(
                         &path,
                         candidate.slot,
-                        max_chars,
+                        &evidence_query,
                         candidate.hint,
                         candidate.route,
                         None,
-                        query,
-                        &terms,
                     )?;
                     let text = find::canonical(&hit.text);
                     let tokens: BTreeSet<_> = find::terms(&text, true).into_iter().collect();
@@ -1244,12 +1251,12 @@ impl Engine {
                     let vocabulary = terms
                         .iter()
                         .any(|t| t.matches(&tokens) && !t.literal(&tokens));
-                    hit.match_note = find::evidence_note(&labels, ambiguous, vocabulary);
+                    hit.qualify(query, &labels, ambiguous, vocabulary);
                     Some(hit)
                 })
                 .collect();
             let match_status = find::MatchStatus::from_hits(&hits, ambiguous);
-            let extra = self.expand(&hits, query, &terms, related, max_chars);
+            let extra = self.expand(&hits, &evidence_query, related);
             hits.extend(extra);
             groups.push(find::Group {
                 query: query.clone(),

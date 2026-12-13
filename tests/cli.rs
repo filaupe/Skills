@@ -1698,3 +1698,180 @@ fn catalog_inspection_preserves_exact_rows_and_ignores_code_fences() {
     assert_eq!(v["rows_omitted"], 1);
     assert_eq!(fs::read_to_string(r.join("docs/README.md")).unwrap(), body);
 }
+
+#[test]
+fn review_routing_aliases_and_nested_audit() {
+    let d = TempDir::new().unwrap();
+    let root = d.path();
+    put(
+        root,
+        "src/Service.cs",
+        "public class Service { public bool IsValid() => true; }",
+    );
+    put(
+        root,
+        "docs/module/README.md",
+        index(&[("Contract", "contract.md")], Some(2)),
+    );
+    put(
+        root,
+        "docs/module/contract.md",
+        "---\naliases: [autenticação, authentication]\n---\n# Contract\n\nSession validity.\n",
+    );
+    put(root, "docs/unrelated.md", "# Outside the requested hub");
+    for q in [
+        "Onde está implementado IsValid?",
+        "Where is IsValid implemented?",
+        "Onde foi implementada Service.IsValid?",
+    ] {
+        let text = data(&run(root, "context", &["--request", q]));
+        assert!(
+            text["text"].as_str().unwrap().contains("src/Service.cs:1"),
+            "{q}: {text}"
+        );
+    }
+    for mode in [
+        vec!["--query", "autenticação"],
+        vec!["--indexed", "--query", "authentication"],
+    ] {
+        let result = data(&run(root, "find", &mode));
+        assert_eq!(
+            result["groups"][0]["match_status"], "exact_alias",
+            "{result}"
+        );
+        assert!(result["groups"][0]["hits"][0]["match_note"]
+            .as_str()
+            .unwrap()
+            .contains("excerpt"));
+    }
+    let report = data(&run(
+        root,
+        "context",
+        &["--audit-index", "docs/module/README.md"],
+    ));
+    assert!(
+        report["text"].as_str().unwrap().contains("0 errors,")
+            && report["text"].as_str().unwrap().contains("2 documents"),
+        "{report}"
+    );
+    let all = data(&run(
+        root,
+        "context",
+        &["--audit-index", "docs/module/README.md", "--scope", "docs"],
+    ));
+    assert!(
+        all["text"].as_str().unwrap().contains("docs/unrelated.md"),
+        "{all}"
+    );
+}
+
+#[test]
+fn review_unicode_pagination_resumes_within_last_line() {
+    let d = TempDir::new().unwrap();
+    let line = "a🐱íλ".repeat(50);
+    put(d.path(), "docs/sample.md", format!("First\n{line}"));
+    let mut column = 1;
+    let mut assembled = String::new();
+    loop {
+        let page = data(&run(
+            d.path(),
+            "section",
+            &[
+                "--file",
+                "docs/sample.md",
+                "--start-line",
+                "2",
+                "--start-column",
+                &column.to_string(),
+                "--max-chars",
+                "17",
+            ],
+        ));
+        assembled.push_str(page["text"].as_str().unwrap());
+        if page["truncated"] == false {
+            assert!(page.get("next_line").is_none());
+            break;
+        }
+        assert_eq!(page["next_line"], 2);
+        let next = page["next_column"].as_u64().unwrap();
+        assert!(next > column && next <= 200);
+        column = next;
+    }
+    assert_eq!(assembled, line);
+    for bad in ["0", "202"] {
+        assert_eq!(
+            run(
+                d.path(),
+                "section",
+                &[
+                    "--file",
+                    "docs/sample.md",
+                    "--start-line",
+                    "2",
+                    "--start-column",
+                    bad
+                ]
+            )
+            .status
+            .code(),
+            Some(2)
+        );
+    }
+}
+
+#[test]
+fn mixed_contract_questions_preserve_both_clauses() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/doc-atlas/metadata-project");
+    for question in [
+        "Qual o contrato da sessão e onde está implementado IsValid?",
+        "Em quais arquivos está implementado IsValid e qual é o contrato da sessão?",
+        "What is the session contract and where is IsValid implemented?",
+    ] {
+        let out = data(&run(&root, "context", &["--request", question]));
+        let text = out["text"].as_str().unwrap();
+        assert!(
+            text.contains("docs/session.md:14") && text.contains("src/Services/AuthService.cs:4"),
+            "{question}: {text}"
+        );
+    }
+}
+
+#[test]
+fn context_resumes_single_section_without_skipping_content() {
+    let d = TempDir::new().unwrap();
+    put(
+        d.path(),
+        "docs/data.md",
+        format!("# Topic\n{}TAIL\nbody", "🎈".repeat(200)),
+    );
+    let out = data(&run(
+        d.path(),
+        "context",
+        &[
+            "--section",
+            "docs/data.md#topic",
+            "--start-line",
+            "2",
+            "--start-column",
+            "201",
+        ],
+    ));
+    let text = out["text"].as_str().unwrap();
+    assert!(
+        text.contains("TAIL\nbody") && !text.contains('🎈'),
+        "{text}"
+    );
+    let invalid = run(
+        d.path(),
+        "context",
+        &[
+            "--section",
+            "docs/data.md",
+            "--section",
+            "docs/data.md",
+            "--start-line",
+            "2",
+        ],
+    );
+    assert_eq!(invalid.status.code(), Some(2));
+}

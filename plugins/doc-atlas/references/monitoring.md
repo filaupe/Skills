@@ -70,3 +70,12 @@ Imports use `agent/agent-usage-v1.sqlite3` inside the private metrics directory 
 - `by_surface` separates CLI/MCP; `docs_restored` and `source_restored` count persistent restorations. `deduplicated_items` counts exact items removed within a batch, not avoided calls between turns. `artifact_bytes` counts bytes written to explicitly requested files; `response_bytes` remains tool output volume, not necessarily model-visible context.
 - The existing database remains readable: new optional numeric columns are added on the new version's first write. `detailed_calls` reports coverage of new fields; historical absence is not zero occurrences. Reading gain/stats never modifies the database.
 - Compare equivalent results and never treat partial-evidence compression, index reuse, or repetitions as causal token savings. For real effects, compare equivalent controlled tasks with/without DocAtlas and actual recorded tokens.
+
+## Comparing releases
+
+`docatlas gain --operation-version 0.8.0-beta.9 --days 7 --json` and `docatlas stats --version 0.8.0-beta.9` filter local operations by the exact recorded version. The top-level `docatlas --version` still prints the executable version. JSON includes `by_version` alongside the operation and surface breakdowns. This filter does not apply to imported agent usage or explicitly selected logs.
+
+- `median_saved_tokens` is the median signed difference in bytes divided by four across strict comparisons. `top1_positive_gain_percent` and `top5_positive_gain_percent` measure the share of gross positive gain attributable to the largest one and five calls. Losses reduce net savings and remain in the median. An empty sample or a zero positive denominator yields `null` for the respective statistic.
+- `classified_calls` indicates outcome coverage. `operational_errors` counts failed operations. `validation_findings` counts calls reporting validation errors. `incomplete_results` counts incomplete searches, limited output or unavailable groups. These counters can overlap. CLI validation still exits with code 1 for findings.
+- Historical failures remain in `legacy_unclassified_errors` when their cause cannot be reconstructed. The compatibility field `errors` counts stored unsuccessful operations, including these historical failures. Existing records are never rewritten.
+- Heading pages that omit any titles are excluded from strict gain. Empty pages contribute no evidence. `alias_only` distinguishes exact declared aliases that still need excerpt verification. These matches also stay outside strict comparisons.

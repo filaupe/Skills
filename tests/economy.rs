@@ -324,3 +324,34 @@ fn ambiguous_evidence_remains_excluded_from_strict_gain() {
         "{result}"
     );
 }
+
+#[test]
+fn alias_only_hits_are_qualified_without_crediting_strict_gain() {
+    let tmp = TempDir::new().unwrap();
+    let root = fixture(tmp.path());
+    fs::write(
+        root.join("docs/feature.md"),
+        "---\naliases: [authentication]\n---\n# Session\n\nA session has an identity.",
+    )
+    .unwrap();
+    let store = tmp.path().join("metrics");
+    let result = good(run(
+        &root,
+        &store,
+        &["context", "--query", "authentication"],
+    ));
+    assert!(
+        result["text"]
+            .as_str()
+            .unwrap()
+            .contains("[match: exact_alias]"),
+        "{result}"
+    );
+    let stats = good(run(&root, &store, &["gain", "--json"]));
+    assert_eq!(stats["total"]["limit_reasons"]["alias_only"], 1);
+    assert_eq!(stats["total"]["comparable_calls"], 0);
+    assert_eq!(stats["total"]["selected_evidence_calls"], 1);
+    assert!(stats["total"]["limit_reasons"]
+        .get("partial_match")
+        .is_none());
+}

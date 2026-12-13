@@ -192,6 +192,7 @@ struct SectionSpec {
     heading: Option<String>,
     anchor: Option<String>,
     start_line: Option<usize>,
+    start_column: Option<usize>,
     max_lines: Option<usize>,
 }
 
@@ -303,6 +304,7 @@ fn retrieve_docs(
         let hit_budget = available.saturating_sub(block.chars().count() + 1) / hit_count;
         for hit in group.hits {
             crate::metrics::excerpt_limited(hit.truncated);
+            crate::metrics::alias_only(hit.alias_only);
             crate::metrics::partial_match(
                 group.match_status.needs_qualification()
                     || hit
@@ -383,8 +385,11 @@ fn read_sections(root: &Path, args: ReadArgs) -> Result<String, String> {
         if section.anchor.is_some() && section.heading.is_some() {
             return Err("choose heading or anchor, not both".into());
         }
-        if section.start_line == Some(0) || !matches!(section.max_lines.unwrap_or(80), 1..=200) {
-            return Err("invalid start_line or max_lines".into());
+        if section.start_line == Some(0)
+            || section.start_column == Some(0)
+            || !matches!(section.max_lines.unwrap_or(80), 1..=200)
+        {
+            return Err("invalid start_line, start_column or max_lines".into());
         }
         paths.push(path);
     }
@@ -397,7 +402,7 @@ fn read_sections(root: &Path, args: ReadArgs) -> Result<String, String> {
             &path,
             s.anchor.as_deref(),
             s.heading.as_deref(),
-            s.start_line,
+            (s.start_line, s.start_column),
             s.max_lines.unwrap_or(80),
             per_section,
         ) {
@@ -416,8 +421,15 @@ fn read_sections(root: &Path, args: ReadArgs) -> Result<String, String> {
                     result.end_line,
                     clean(&result.text)
                 );
-                if result.truncated {
-                    let _ = writeln!(out, "[excerpt limited; next_line={:?}]", result.next_line);
+                if let Some(next) = result.next_line {
+                    if let Some(column) = result.next_column {
+                        let _ = writeln!(
+                            out,
+                            "[excerpt limited; next_line={next} next_column={column}]"
+                        );
+                    } else {
+                        let _ = writeln!(out, "[excerpt limited; next_line={next}]");
+                    }
                 }
             }
             Err(e) => {
@@ -440,8 +452,13 @@ fn audit_docs(
     let budget = requested_chars.clamp(256, MAX_OUTPUT);
     let requested_issues = args.max_issues.unwrap_or(30);
     let max_issues = requested_issues.clamp(1, 100);
-    let project = project(root, &args.scopes)?;
     let index = scope::relative(Path::new(args.index.as_deref().unwrap_or("docs/README.md")))?;
+    let mut scopes = args.scopes;
+    if scopes.is_empty() {
+        let parent = index.parent().ok_or("audit index has no parent")?;
+        scopes.push(scope::display(parent));
+    }
+    let project = project(root, &scopes)?;
     let allowed = allowed_docs(&project, true)?;
     if !allowed.contains(&index) {
         return Err("index is missing or outside inventoried documentation scope".into());
@@ -464,6 +481,8 @@ fn audit_docs(
     .with_cache(validation_cache)
     .run();
     // Findings are successful audit results, not transport errors.
+    crate::metrics::validation_findings(report.error_count > 0);
+    crate::metrics::output_limited(report.truncated);
     let mut out = String::new();
     if requested_chars != budget {
         let _ = writeln!(out, "[max_chars adjusted to {budget}]");
@@ -557,6 +576,8 @@ fn related_docs(
             location
         );
     }
+    crate::metrics::limited(result.incomplete);
+    crate::metrics::output_limited(result.truncated);
     if result.truncated || result.incomplete {
         out.push_str("[limited or incomplete graph]\n");
     }
@@ -654,6 +675,8 @@ fn impact_docs(
             );
         }
     }
+    crate::metrics::limited(report.incomplete);
+    crate::metrics::output_limited(report.truncated);
     if report.incomplete || report.truncated {
         out.push_str("[incomplete or limited report]\n");
     }
@@ -1071,7 +1094,7 @@ fn schemas() -> Vec<Tool> {
                 "files":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Known source files for syntax maps."},
                 "changed":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Changed paths for documentation impact."},
                 "audit_index":{"type":"string","description":"Documentation hub to audit."},
-                "sections":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["file"],"properties":{"file":{"type":"string"},"heading":{"type":"string"},"anchor":{"type":"string"},"start_line":{"type":"integer","minimum":1},"max_lines":{"type":"integer","minimum":1,"maximum":200}}},"description":"Read known document sections or line ranges."},
+                "sections":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["file"],"properties":{"file":{"type":"string"},"heading":{"type":"string"},"anchor":{"type":"string"},"start_line":{"type":"integer","minimum":1},"start_column":{"type":"integer","minimum":1},"max_lines":{"type":"integer","minimum":1,"maximum":200}}},"description":"Read known document sections or line ranges."},
                 "scopes":scopes,"max_chars":max_chars}})),
         ("retrieve_docs", "Targeted docs; prefer project_context for initial retrieval.",
             json!({"type":"object","additionalProperties":false,"required":["queries"],"properties":{"queries":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string"},"description":"One concise subject, identifier, or phrase per requested fact. Batch independent topics."},"scopes":scopes,"max_chars":max_chars,"limit_per_query":{"type":"integer","minimum":1,"maximum":3,"description":"Ranked candidates per query (default 1)."},"related":{"type":"integer","minimum":0,"maximum":2,"description":"Include up to two one-hop linked/dependent documents per topic only when needed; default 0."}}})),
@@ -1082,7 +1105,7 @@ fn schemas() -> Vec<Tool> {
         ("impact_docs", "Find impact; prefer project_context with changed for initial retrieval.",
             json!({"type":"object","additionalProperties":false,"required":["changed"],"properties":{"changed":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"string"}},"scopes":scopes,"depth":{"type":"integer","minimum":0,"maximum":3},"limit":{"type":"integer","minimum":1,"maximum":100},"max_chars":max_chars}})),
         ("read_sections", "Read selected sections of known Markdown files.",
-            json!({"type":"object","additionalProperties":false,"required":["sections"],"properties":{"sections":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["file"],"properties":{"file":{"type":"string","description":"Project-relative Markdown path"},"heading":{"type":"string"},"anchor":{"type":"string"},"start_line":{"type":"integer","minimum":1},"max_lines":{"type":"integer","minimum":1,"maximum":200}}}},"scopes":scopes,"max_chars":max_chars}})),
+            json!({"type":"object","additionalProperties":false,"required":["sections"],"properties":{"sections":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["file"],"properties":{"file":{"type":"string","description":"Project-relative Markdown path"},"heading":{"type":"string"},"anchor":{"type":"string"},"start_line":{"type":"integer","minimum":1},"start_column":{"type":"integer","minimum":1},"max_lines":{"type":"integer","minimum":1,"maximum":200}}}},"scopes":scopes,"max_chars":max_chars}})),
         ("audit_docs", "Audit a hub; prefer project_context with audit_index initially.",
             json!({"type":"object","additionalProperties":false,"properties":{"scopes":scopes,"index":{"type":"string","description":"Project-relative Markdown hub, default docs/README.md."},"max_issues":{"type":"integer","minimum":1,"maximum":100},"max_chars":max_chars}})),
     ];
@@ -1286,6 +1309,7 @@ pub(crate) fn run_context(
 pub fn run(root: &Path, scan: bool, cache_dir: Option<PathBuf>) -> Result<(), String> {
     let root = workspace(root)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
         .build()
         .map_err(|e| e.to_string())?;
     runtime.block_on(async move {

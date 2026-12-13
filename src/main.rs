@@ -132,6 +132,15 @@ enum Commands {
         #[command(subcommand)]
         action: LinkPolicyCommand,
     },
+    /// Check the managed guide, README and hub only, without a documentation audit.
+    GuideStatus {
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        #[arg(long, default_value = "docs/README.md")]
+        index: PathBuf,
+        #[arg(long, default_value = "codex", value_parser = ["codex", "claude", "antigravity"])]
+        client: String,
+    },
     /// Check DocAtlas adoption status without changing the project.
     SetupStatus {
         #[arg(long, value_parser = ["codex", "claude", "antigravity"])]
@@ -331,6 +340,9 @@ enum Commands {
         heading: Option<String>,
         #[arg(long)]
         start_line: Option<usize>,
+        /// One-based Unicode scalar position on the first requested line.
+        #[arg(long)]
+        start_column: Option<usize>,
         #[arg(long, default_value_t = 80)]
         max_lines: usize,
         #[arg(long, default_value_t = 4000)]
@@ -375,6 +387,12 @@ enum Commands {
         /// Markdown file or file#anchor. Repeat for independent sections.
         #[arg(long)]
         section: Vec<String>,
+        /// Resume a single section at this one-based line.
+        #[arg(long, requires = "section")]
+        start_line: Option<usize>,
+        /// Resume a single section at this one-based Unicode scalar position.
+        #[arg(long, requires = "start_line")]
+        start_column: Option<usize>,
         #[arg(long)]
         audit_index: Option<String>,
         #[arg(long)]
@@ -501,6 +519,14 @@ fn execute(cli: Cli) -> Result<u8, String> {
             emit(&report, pretty)?;
             Ok(0)
         }
+        Commands::GuideStatus {
+            root,
+            index,
+            client,
+        } => {
+            emit(&setup_status::guide_status(&root, &index, &client)?, pretty)?;
+            Ok(0)
+        }
         Commands::SetupStatus {
             client,
             root,
@@ -588,6 +614,8 @@ fn execute(cli: Cli) -> Result<u8, String> {
             if let Some(path) = baseline {
                 validation_delta::compare(&path, &mut report)?;
             }
+            metrics::validation_findings(report.error_count > 0);
+            metrics::output_limited(report.truncated);
             let code = if report.ok { 0 } else { 1 };
             if summary || report_file.is_some() {
                 let mut result = setup_review::diagnostics(&report, None, "all", None, 0, 0)?;
@@ -867,6 +895,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             let mut engine = knowledge::Engine::with_cache(project, cache_dir.as_deref())?;
             metrics::docs_index(&engine.refresh(2000)?);
             let report = engine.impact(&changed, limit, depth)?;
+            metrics::output_limited(report.truncated);
             if brief {
                 metric_println!(
                     "{} potential documentation impacts (review required)",
@@ -901,6 +930,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             let mut engine = knowledge::Engine::new(scope.project(Path::new("docs"))?)?;
             metrics::docs_index(&engine.refresh(2000)?);
             let result = engine.relations(&file, anchor.as_deref(), limit)?;
+            metrics::output_limited(result.truncated);
             if brief {
                 for edge in &result.relations {
                     metric_println!(
@@ -928,11 +958,14 @@ fn execute(cli: Cli) -> Result<u8, String> {
             let file = scope::relative(&file)?;
             let project = Project::new(&root, &[], &[])?;
             let headings = retrieve::headings(&project, &file)?;
-            metrics::group(headings.is_empty());
-            metrics::evidence(&scope::display(&file));
             let total = headings.len();
             let truncated = offset.saturating_add(limit) < total;
             let shown: Vec<_> = headings.into_iter().skip(offset).take(limit).collect();
+            metrics::group(shown.is_empty());
+            metrics::output_limited(offset != 0 || truncated);
+            if !shown.is_empty() {
+                metrics::evidence(&scope::display(&file));
+            }
             if brief {
                 for h in &shown {
                     metric_println!(
@@ -964,6 +997,7 @@ fn execute(cli: Cli) -> Result<u8, String> {
             anchor,
             heading,
             start_line,
+            start_column,
             max_lines,
             max_chars,
         } => {
@@ -976,12 +1010,12 @@ fn execute(cli: Cli) -> Result<u8, String> {
                 &file,
                 anchor.as_deref(),
                 heading.as_deref(),
-                start_line,
+                (start_line, start_column),
                 max_lines,
                 max_chars,
             )?;
             metrics::group(result.text.is_empty());
-            metrics::limited(result.truncated);
+            metrics::output_limited(result.truncated);
             metrics::evidence(&result.path);
             if brief {
                 brief::section(&result);
@@ -1028,18 +1062,27 @@ fn execute(cli: Cli) -> Result<u8, String> {
             file,
             changed,
             section,
+            start_line,
+            start_column,
             audit_index,
             scope,
             max_chars,
             cache_dir,
         } => {
-            let sections: Vec<_> = section
+            if start_line.is_some() && section.len() != 1 {
+                return Err("a continuation requires exactly one section".into());
+            }
+            let mut sections: Vec<_> = section
                 .iter()
                 .map(|s| match s.split_once('#') {
                     Some((file, anchor)) => json!({"file":file,"anchor":anchor}),
                     None => json!({"file":s}),
                 })
                 .collect();
+            if let Some(line) = start_line {
+                sections[0]["start_line"] = json!(line);
+                sections[0]["start_column"] = json!(start_column);
+            }
             let request = json!({
                 "request":request,"expand":expand,"queries":query,"symbols":symbol,"source_scopes":source_scope,"files":file,"changed":changed,
                 "sections":sections,"audit_index":audit_index,"scopes":scope,"max_chars":max_chars
@@ -1136,8 +1179,14 @@ fn run_cli() -> ExitCode {
             "cli",
             op,
             &request,
-            || execute(cli),
-            |r| matches!(r, Ok(0)),
+            || {
+                let result = execute(cli);
+                if op != "validate" && matches!(result, Ok(1)) {
+                    metrics::limited(true);
+                }
+                result
+            },
+            Result::is_ok,
         )
     } else {
         execute(cli)

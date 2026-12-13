@@ -171,10 +171,17 @@ fn mcp_stdio_tracks_and_reuses_index_without_changing_response() {
             "{v}"
         );
     }
-    child.kill().unwrap();
-    child.wait().unwrap();
+    send(
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"audit_docs","arguments":{"index":"docs/private-contract.md"}}}),
+    );
+    let audit = receive();
+    assert_ne!(audit["result"]["isError"], true, "{audit}");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
     let out = read(&root, &store, &["stats", "--json"]);
-    assert_eq!(out["total"]["mcp_calls"], 2, "{out}");
+    assert_eq!(out["total"]["mcp_calls"], 3, "{out}");
+    assert_eq!(out["by_operation"]["audit_docs"]["validation_findings"], 1);
+    assert_eq!(out["total"]["operational_errors"], 0);
     assert_eq!(out["total"]["exact_repeats_24h"], 1);
     assert!(out["total"]["docs_reused"].as_u64().unwrap() > 0);
     assert_eq!(out["total"]["comparable_calls"], 2);
@@ -268,4 +275,108 @@ fn rollout_counts_interrupted_usage_without_marking_compliant() {
     assert_eq!(c["usage"]["total_tokens"], 265);
     assert_eq!(c["interrupted_usage"]["total_tokens"], 220);
     assert_eq!(c["eligible_turns"], 1);
+}
+
+#[test]
+fn paged_headings_and_outcomes_do_not_inflate_gain_or_failures() {
+    let tmp = TempDir::new().unwrap();
+    let root = fixture(tmp.path(), "docs-test");
+    let store = tmp.path().join("metrics");
+    let headings = ["headings", "--file", "docs/private-contract.md"];
+    for opts in [["--limit", "1"], ["--offset", "1"], ["--offset", "999"]] {
+        run(
+            &root,
+            &store,
+            &[headings.as_slice(), opts.as_slice()].concat(),
+        );
+    }
+    let v = command(&root, &store)
+        .args(["validate", "--index", "docs/private-contract.md"])
+        .output()
+        .unwrap();
+    assert_eq!(v.status.code(), Some(1));
+    run(
+        &root,
+        &store,
+        &["context", "--audit-index", "docs/private-contract.md"],
+    );
+    let e = command(&root, &store)
+        .args(["section", "--file", "docs/missing.md"])
+        .output()
+        .unwrap();
+    assert_eq!(e.status.code(), Some(2));
+    let stats = read(&root, &store, &["stats", "--json"]);
+    let total = &stats["total"];
+    assert_eq!(total["comparable_calls"], 0, "{stats}");
+    assert_eq!(total["selected_evidence_calls"], 2);
+    assert_eq!(total["validation_findings"], 2);
+    assert_eq!(total["operational_errors"], 1);
+    assert_eq!(total["errors"], 1);
+    assert_eq!(total["legacy_unclassified_errors"], 0);
+    assert_eq!(stats["by_operation"]["headings"]["incomplete_results"], 3);
+    assert_eq!(stats["by_operation"]["headings"]["empty_groups"], 1);
+    assert!(total["median_saved_tokens"].is_null());
+    assert!(total["top1_positive_gain_percent"].is_null());
+}
+
+#[test]
+fn version_scope_signed_median_and_positive_concentration() {
+    let tmp = TempDir::new().unwrap();
+    let root = fixture(tmp.path(), "version-test");
+    let store = tmp.path().join("metrics");
+    for _ in 0..5 {
+        run(
+            &root,
+            &store,
+            &["headings", "--file", "docs/private-contract.md"],
+        );
+    }
+    let db = rusqlite::Connection::open(store.join("usage-v1.sqlite3")).unwrap();
+    db.execute_batch("UPDATE operations SET response_bytes=400,evidence_bytes=CASE id WHEN 1 THEN 200 WHEN 2 THEN 440 WHEN 3 THEN 480 WHEN 4 THEN 680 ELSE 800 END;
+        UPDATE operations SET version='old',ok=0,detail_flags=NULL,evidence_bytes=NULL WHERE id=5;").unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    for command_name in ["gain", "stats"] {
+        let v = read(
+            &root,
+            &store,
+            &[
+                command_name,
+                "--json",
+                "--operation-version",
+                version,
+                "--project",
+                "--days",
+                "7",
+            ],
+        );
+        assert_eq!(v["operation_version"], version);
+        for section in [
+            &v["total"],
+            &v["by_operation"]["headings"],
+            &v["by_surface"]["cli"],
+            &v["by_version"][version],
+        ] {
+            assert_eq!(section["calls"], 4, "{section}");
+            assert_eq!(section["median_saved_tokens"], 15.0);
+            assert_eq!(section["top1_positive_gain_percent"], 70.0);
+            assert_eq!(section["top5_positive_gain_percent"], 100.0);
+            assert_eq!(section["estimated_saved_tokens"], 50);
+        }
+        let old = read(&root, &store, &[command_name, "--json", "--version", "old"]);
+        assert_eq!(old["total"]["calls"], 1);
+        assert_eq!(old["total"]["legacy_unclassified_errors"], 1);
+        assert_eq!(old["total"]["operational_errors"], 0);
+        let empty = read(
+            &root,
+            &store,
+            &[command_name, "--json", "--operation-version", "other"],
+        );
+        assert_eq!(empty["total"]["calls"], 0);
+        assert_eq!(empty["projects"], 0);
+    }
+    db.execute_batch("UPDATE operations SET evidence_bytes=200 WHERE id<5")
+        .unwrap();
+    let loss = read(&root, &store, &["gain", "--json"]);
+    assert_eq!(loss["total"]["median_saved_tokens"], -50.0);
+    assert!(loss["total"]["top1_positive_gain_percent"].is_null());
 }

@@ -58,3 +58,9 @@ For repeated cross-process queries, the operator can authorize a private externa
 `docatlas validate` reuses results only while inputs remain verifiable. `--changed` reuses unchanged-file analysis and recalculates affected and global checks; without a trustworthy base it runs full validation. `--force` always runs full validation. `validation_cache` reports the mode and reused/processed document counts; reuse is not a new full execution. Release gates use `--force`.
 
 For cross-process sharing, set `DOCATLAS_VALIDATION_CACHE_DIR` to a private absolute directory outside projects. This cache can contain diagnostics, paths, and private document representations; do not publish, synchronize, or share it. Without this option, MCP can reuse results in session memory without cross-process persistence. If location, integrity, or freshness cannot be verified, validation runs in full. Index consent does not enable diagnostic persistence.
+
+## Focused checks and continuation
+
+`docatlas guide-status --root . --client codex --index docs/README.md` checks the managed block, README and hub without auditing other documents. Inspect `integration_status` (`current`, `needs_setup`, or `blocked`). Documentation compliance stays `unchecked`. The client choices match `setup-status`.
+
+When a line is clipped, `section` returns `next_line` and `next_column`. Pass both as `--start-line` and `--start-column` on the same file and anchor. Positions start at one and columns count Unicode scalar values. A missing column means resume at the beginning of the next line. `context` also accepts these options with a single `--section`. Join fragments from the same line without inserting a newline.

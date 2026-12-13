@@ -323,7 +323,7 @@ pub(crate) fn check_with_policy(
     client: Option<&str>,
 ) -> Result<Value, String> {
     let roots = policy.load()?;
-    let mut result = check(root, index, scopes, &roots, cache, client).map_err(|e| {
+    let mut result = check(root, index, scopes, &roots, cache, client, false).map_err(|e| {
         if roots.is_empty() {
             e
         } else {
@@ -348,7 +348,12 @@ pub(crate) fn check_with_link_roots(
     trusted_roots: &[String],
     client: Option<&str>,
 ) -> Result<Value, String> {
-    check(root, index, scopes, trusted_roots, None, client)
+    check(root, index, scopes, trusted_roots, None, client, false)
+}
+
+/// Check just the protocol and its entry points, including before schema migration.
+pub(crate) fn guide_status(root: &Path, index: &Path, client: &str) -> Result<Value, String> {
+    check(root, Some(index), &[], &[], None, Some(client), true)
 }
 
 fn check(
@@ -358,6 +363,7 @@ fn check(
     trusted_roots: &[String],
     cache: Option<&validate::Cache>,
     client: Option<&str>,
+    integration_only: bool,
 ) -> Result<Value, String> {
     let project = scope::Project::new(root, &[], &[])?;
     let link_roots = scope::LinkRoots::new(&project, root, trusted_roots)?;
@@ -466,6 +472,23 @@ fn check(
         "unreadable" | "conflicting_markers" | "future_version"
     ) || readme_status == "unreadable"
         || matches!(schema, "unchecked" | "invalid" | "future");
+    if integration_only {
+        let usable = hub_content
+            .as_ref()
+            .ok()
+            .and_then(Option::as_deref)
+            .is_some_and(|text| !text.trim().is_empty());
+        let status = if blocked || !usable {
+            "blocked"
+        } else if agents_status == "current" && readme_status == "integrated" {
+            "current"
+        } else {
+            "needs_setup"
+        };
+        return Ok(json!({"integration_status": status, "client": client,
+            "client_guide_status": agents_status, "readme": readme_status,
+            "hub": scope::display(&hub), "documentation_status": "unchecked"}));
+    }
     let mut report = None;
     let hub_status = match &hub_doc {
         None if hub_content.is_err() => "unreadable",

@@ -32,7 +32,7 @@ function Write-Text($root, $path, $text) {
     [IO.File]::WriteAllText($file, $text, $utf8)
 }
 
-function Get-Guide($plugin, $version) {
+function Get-Guide($plugin) {
     $reference = [IO.File]::ReadAllText((Join-Path $plugin 'references/adoption.md'))
     $open = '<!-- doc-atlas:agents -->'
     $close = '<!-- /doc-atlas:agents -->'
@@ -41,8 +41,11 @@ function Get-Guide($plugin, $version) {
     $end = $reference.IndexOf($close, $start)
     if ($end -lt 0) { throw 'Managed guide has no closing marker' }
     $guide = $reference.Substring($start, $end + $close.Length - $start)
-    if (!$guide.Contains("<!-- doc-atlas:guide-version: $version -->")) { throw "Expected guide v$version" }
-    return $guide
+    $markers = [regex]::Matches($guide, '<!-- doc-atlas:guide-version: ([0-9]+) -->')
+    if ($markers.Count -ne 1 -or $markers[0].Groups[1].Value -notin @('5','6')) {
+        throw 'Expected a single supported protocol version (5 or 6).'
+    }
+    return @{ text=$guide; version=[int]$markers[0].Groups[1].Value }
 }
 
 function Get-State($root) {
@@ -314,10 +317,14 @@ if (@(Get-ChildItem -Force -Recurse -LiteralPath $CodexHome | Where-Object { $_.
     throw 'CodexHome cannot contain symbolic links or junctions.'
 }
 $variants = @(
-    @{ mode='baseline'; binary=(Resolve-Path -LiteralPath $BaselineBinary).Path; plugin=(Resolve-Path -LiteralPath $BaselinePlugin).Path; version=5 },
-    @{ mode='candidate'; binary=(Resolve-Path -LiteralPath $CandidateBinary).Path; plugin=(Resolve-Path -LiteralPath $CandidatePlugin).Path; version=6 }
+    @{ mode='baseline'; binary=(Resolve-Path -LiteralPath $BaselineBinary).Path; plugin=(Resolve-Path -LiteralPath $BaselinePlugin).Path },
+    @{ mode='candidate'; binary=(Resolve-Path -LiteralPath $CandidateBinary).Path; plugin=(Resolve-Path -LiteralPath $CandidatePlugin).Path }
 )
-foreach ($variant in $variants) { $variant.guide = Get-Guide $variant.plugin $variant.version }
+foreach ($variant in $variants) {
+    $policy = Get-Guide $variant.plugin
+    $variant.guide = $policy.text
+    $variant.version = $policy.version
+}
 $results = [Collections.Generic.List[object]]::new()
 $metadata = @(foreach ($variant in $variants) {
     @{ mode=$variant.mode; guide_version=$variant.version; binary_sha256=(Get-FileHash -LiteralPath $variant.binary).Hash; setup_skill_sha256=(Get-FileHash -LiteralPath (Join-Path $variant.plugin 'skills/doc-atlas-setup/SKILL.md')).Hash; adoption_reference_sha256=(Get-FileHash -LiteralPath (Join-Path $variant.plugin 'references/adoption.md')).Hash }
